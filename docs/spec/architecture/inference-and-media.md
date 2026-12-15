@@ -4,12 +4,12 @@
 
 ## 如何装配
 
-各接口按普通 OI Service 发布。可在同一 Host，也可分开。各包由 OIC 安装或启动，登记实际 Action，OIS 按发布配置授予成员与调用范围。代码只绑定目录中核准的来源和接口修订。正式执行由 OIC 经 OIS 调用，目标 Host 核权并返回结果。跨机传可解析的引用，调用者本机路径不随请求生效。实时媒体走协商的连接。
+各接口按普通 OI Service 发布。OIC 安装或启动各包，登记实际 Action。OIS 按真实来源、发布配置和委托核权，固定目标通道、实例、成员与修订。App 始终调用已绑定的成员，OIC 在获准范围内选路，目标端复核后执行。下图表示授权和调用关系，实际数据路径见[同机与跨机执行](#placement)。
 
 ```mermaid
 flowchart LR
     Rule[规则引擎] -->|获准的程序修订| Code[Code Mode]
-    Code -->|绑定的只读成员| OIS[OIS]
+    Code <-->|经 OIC 核对程序与依赖授权| OIS[OIS]
     Client[Agent 或其他 App] -->|发现与调用| OIS
     OIS <-->|OIC| Device[设备媒体]
     OIS <-->|OIC| Input[窗口与键鼠]
@@ -22,6 +22,23 @@ flowchart LR
 ```
 
 **按目的最小授权。** 例如在处理接口答复的 Host 上，为程序发布 `reply-proof.transcribe_audio` 和 `fast-judge.evaluate_signal`，查询回执也限原委托范围。允许调用该程序的人无需获得下游成员的自由调用权。规则程序不因此获得模型管理权、物理设备、任意文件或发送权。普通 Agent 只接入确有需要的成员。计算节点不可用时，其他未依赖它的能力仍然可用。
+
+<a id="placement"></a>
+
+## Code Mode 与 computer-use 如何配合
+
+**目标设计，待实现。** [OI 的选路约定](https://github.com/wyw-ai/loom-oi/blob/main/docs/spec/architecture/host-events.md#local-routing)对普通 Action 透明。升级 OIS 和 OIC 后，已通过 OIC 调用的 App 沿用原参数、结果和错误契约。它们无需查找同机进程、开放端口或增加 `Stream` 成员。申请连续操作时，分别核实授权范围和设备实际支持的采集、传输与键鼠仲裁能力。
+
+| 使用方式 | 设备怎样交付 |
+| --- | --- |
+| 只调一次普通 Action | OIC 核对 OIS 授权、通道、两端实例及代次和隔离边界。符合条件时在本机交付请求和结果。跨 OIC 或跨通道时经 OIS 往返，即使在同一电脑上也一样。不得换成本机同名设备或在交付结果不明时换路补发。 |
+| Code Mode 和设备归同一 OIC 托管 | 双方支持连续处理且符合本机条件时，程序通过[受限引用](../reference/device-media.md#capture)读最新样本，逐步建议操作。设备独立仲裁每步输入。 |
+| A 发起，在设备所在的 B 执行 | 优先选 B 上已安装、获准且能核实[固定程序修订和依赖](https://github.com/wyw-ai/loom-oi/blob/main/docs/spec/reference/code-mode.md#continuous-program)的 Code Mode 实例。A 传目标和限制，接收进度和回执。逐帧反馈留在 B。换执行实例需重新核权，禁止自动安装或迁移在途操作。 |
+| 程序在 A，设备在 B | 双方支持且明确获准跨机处理时，协商媒体连接，在批准范围内直连或中继。B 交付获准样本，核验 A 发来的限时建议。计入采集、传输、决策、回程和时钟误差。达不到帧龄或停止时限时，拒绝持续控制，仅保留仍获准且可安全完成的观察或单步能力。 |
+
+**执行与上报分开。** 设备本地核验和[停止、释放](../reference/computer-use.md#local-control)独立于上报队列。OIC 按执行和操作号异步汇总时延、数量、丢帧与缺口，积压时合并或舍弃普通过程样本并记录损失。Core 不逐帧接收音画、输入明细或候选评分。需要回看时另按授权取得片段。
+
+设备在实际输入前先做本机登记，为关键回执预留空间。受理、撤权、输入、中断、释放和最终结果按[异步上报约定](https://github.com/wyw-ai/loom-oi/blob/main/docs/spec/architecture/host-events.md#async-report)补报和去重，重传不触发输入。无法可靠记录时停止接受新输入，仍优先释放已持有的按键。上报延迟不延长执行授权。[同机与跨机联验](../goals/inference-and-media.md#placement-trial)
 
 <a id="live-perception"></a>
 
