@@ -2,12 +2,17 @@
 
 公开、可复用的 OIApp 集合。**目前是目标布局，应用源码尚未迁入。** 一个仓库可以独立构建、测试和发布多个包。用户按需安装应用，无须检出整个集合。
 
+[目标与规范](docs/spec/README.md) · [独立推理、现场操作和媒体交付的联验](docs/spec/goals/inference-and-media.md) · [从第一次进游戏到复用感知和操作程序](docs/spec/goals/inference-and-media.md#wow)
+
 ## 应用边界
 
 | 目标路径 | 负责 | 单独验收 |
 | --- | --- | --- |
 | `apps/browser/` | 浏览器会话、页面操作与平台运行包 | 在只有 OIC 的设备装包，获准后打开测试页 |
-| `apps/computer-use/` | 真实主机和虚拟桌面的屏幕、窗口、输入、音频与接管 | 逐平台报告实际动作。截图可用不代表支持音频或远控 |
+| `apps/computer-use/` | 真实主机和虚拟桌面的[窗口、输入与接管](docs/spec/reference/computer-use.md) | [只给窗口和键鼠，一起盖桥并随时停手](docs/spec/goals/inference-and-media.md#bridge-control)。逐平台验收 |
+| ↳ `device-media` Service | 复用同一驱动，单独授权采集、片段与播放 | [绑定独立音轨，核实实际播出与停声](docs/spec/reference/device-media.md) |
+| `apps/model-use/` | 按用途对材料执行一次推理、提取、向量化或重排 | [未部署 One 和 RA 时仍能作有依据的判断](docs/spec/reference/model-use.md) |
+| `apps/media-use/` | 对已有图片、声音、录像和作品加工、取证并准备播放 | [从片段追到原轨道和时刻，撤权后禁用](docs/spec/reference/media-use.md) |
 | `apps/sandbox-admin/` | 隔离环境模板、实例、设备与卷绑定、快照、恢复和回收 | [两张桌面和一个共享环境](docs/spec/architecture/sandbox.md) |
 | `apps/file-kit/` | 在已授权的 File Store 交换区读写文档 | 只读写目标目录，用回执交付生成文件 |
 | `apps/docker-use/` | 通用 Docker 观察与明确授权的操作 | 诊断权限不隐含容器变更权。受管部署由唯一执行者修改 |
