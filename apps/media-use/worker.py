@@ -25,6 +25,8 @@ class Worker:
         while not self.stop.wait(3):
             try:
                 self.vault.clean()
+                if self.speech.index:
+                    self.speech.index.purge(self.vault)
             except sqlite3.OperationalError:
                 continue
 
@@ -48,11 +50,17 @@ class Worker:
         request = p["request_id"]
         require(len(request) <= 128, "请求号过长")
         signature = None if handler == "get_operation" else digest(pack([handler, p]).encode())
+        if self.speech.index:
+            self.speech.index.purge(self.vault)
         receipt = self.vault.get(scope, request, signature)
         if receipt:
+            require(receipt["method"] in ACTIONS, "原处理能力已停用", "ACCESS_DENIED")
+            if receipt["method"] == "identify_speaker":
+                require(bool(self.speech.index) == str(receipt["result"]["method"]).startswith("pyannote-"),
+                        "声纹方法已变更", "ACCESS_DENIED")
             return receipt
         require(signature, "找不到原处理回执", "NOT_FOUND")
-        operation = Operation(self.vault, scope)
+        operation = Operation(self.vault, scope, cancel)
         result = process(handler, operation, p, self.speech)
         return operation.finish(request, signature, result, handler, cancel)
 
@@ -61,6 +69,11 @@ def main():
     hello = json.loads(sys.stdin.buffer.readline())
     require(hello.get("type") == "start" and hello.get("protocol") == 1)
     worker = Worker(hello.get("config") or {})
+    # On Windows, loading NumPy's native extension from a worker after the
+    # main thread blocks in the stdin pipe can deadlock the CRT's stdio locks.
+    # Initialize the authorized CPU models before ready and before reading calls.
+    if worker.speech.index:
+        worker.speech.index.prepare()
     lock = threading.Lock()
     pending = {}
 

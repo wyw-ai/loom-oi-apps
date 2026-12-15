@@ -117,10 +117,14 @@ class TestMedia(unittest.TestCase):
         self.assertEqual([i["from_ms"] for i in tracked["transients"]], [100, 200, 300])
         self.assertEqual(tracked["checked"], [[0, 1000]])
         self.assertEqual(len(tracked["observations"]), 1)
+        ended, = [x for x in tracked["changes"] if x["kind"] == "no_further_transients"]
+        self.assertEqual((ended["from_ms"], ended["to_ms"], ended["background_active"]),
+                         (310, 1000, True))
         with_gap = self.vault.ingest(SCOPE, raw, 60, ["analyze", "playback"], [[300, 1000]])
         tracked = self.invoke("detect_sound", 2, audio=with_gap, question="后面安静了吗")["result"]
         self.assertEqual(tracked["checked"], [[0, 300]])
         self.assertEqual(tracked["gaps"], [[300, 1000]])
+        self.assertFalse(any(x["kind"] == "no_further_transients" for x in tracked["changes"]))
         self.assertEqual([i["from_ms"] for i in tracked["transients"]], [100, 200])
         self.assertAlmostEqual(tracked["observations"][0]["periodic_hz"][0]["hz"], 220, delta=0.1)
         with self.assertRaisesRegex(Problem, "完整轨道"):
@@ -138,6 +142,31 @@ class TestMedia(unittest.TestCase):
         ]
         self.assertEqual(frames["gaps"], [[310, 350]])
         self.assertEqual([f["actual_ms"] for f in frames["frames"]], [350])
+
+    def test_voice_like_harmonics_and_trend(self):
+        pcm = array("h")
+        for f in (210, 165):
+            for i in range(16000 * 3 // 10):
+                t = 2 * math.pi * i * f / 16000
+                pcm.append(round(4000 * math.sin(t) + 7000 * math.sin(2*t) + 1500 * math.sin(3*t)))
+        ref = self.vault.ingest(SCOPE, Audio(16000, pcm).wav(), 60, ["analyze"])
+        result = self.invoke("detect_sound", 1, audio=ref, question="音高")["result"]
+        change, = [c for c in result["changes"] if c["kind"] == "periodic_change"]
+        self.assertAlmostEqual(change["delta_hz"], -45, delta=1)
+        self.assertEqual(result["interpretations"], [])
+
+    def test_changed_grants_deny_receipt_and_inflight_replay(self):
+        self.invoke("detect_sound", 1, audio=self.audio, question="声音")
+        op = Operation(self.vault, SCOPE)
+        op.read(self.audio, {"analyze"})
+        with self.vault.open() as db:
+            db.execute("UPDATE material SET permissions='[]' WHERE id=?", (self.audio,))
+        with self.assertRaisesRegex(Problem, "变更"):
+            op.finish("other", "digest", {}, "detect_sound", self.cancel)
+        with self.assertRaisesRegex(Problem, "变更"):
+            self.invoke("get_operation", 1)
+        with self.assertRaisesRegex(Problem, "变更"):
+            self.invoke("detect_sound", 1, audio=self.audio, question="声音")
 
     def test_scopes_deadline_and_race(self):
         receipt = self.invoke("detect_sound", 1, audio=self.audio, question="声音")

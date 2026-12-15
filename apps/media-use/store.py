@@ -66,12 +66,13 @@ class Vault:
                 integer(start, last, meta["duration_ms"] - 1)
                 last = integer(end, start + 1, meta["duration_ms"])
             meta["gaps"] = gaps
-        require(set(permissions) <= {"derive", "analyze", "playback", "voice", "vision"} and permissions)
+        require(set(permissions) <= {"derive", "analyze", "playback", "voice", "vision", "audio"} and permissions)
         if "vision" in permissions:
             require("analyze" in permissions and meta["kind"] in ("image", "video"),
                     "本机视觉推理须对图片或视频同时授权 analyze 和 vision")
-        if "voice" in permissions:
-            require(meta["kind"] == "audio", "声纹用途须有独立授权的单人音轨")
+        if {"voice", "audio"}.intersection(permissions):
+            require("analyze" in permissions and meta["kind"] == "audio",
+                    "声纹和本机原声推理须在分析许可外分别授权音轨")
         with self.open() as db:
             return self.insert(
                 db, scope, raw, permissions, int(time.time()) + integer(ttl, 1, 86400), meta
@@ -123,18 +124,31 @@ class Vault:
             )
             result = json.loads(row[1])
             require(result["expires_at"] > int(time.time()), "原回执已到期", "ACCESS_DENIED")
+            for source in result["inputs"]:
+                material = db.execute(
+                    "SELECT sha,expires,permissions,info,raw FROM material WHERE id=? AND scope=?",
+                    (source["ref"], scope),
+                ).fetchone()
+                require(
+                    material and material[1] > time.time()
+                    and source["sha256"] == material[0] == digest(material[4])
+                    and source.get("revision") == digest(pack(material[:4]).encode()),
+                    "原材料或用途已变更", "ACCESS_DENIED",
+                )
             return result
 
     def get(self, scope, request, signature):
         self.clean()
         with self.open() as db:
+            db.execute("BEGIN")
             return self.lookup(db, scope, request, signature)
 
 
 class Operation:
-    def __init__(self, vault, scope):
+    def __init__(self, vault, scope, cancel=None):
         self.vault = vault
         self.scope = scope
+        self.cancel = cancel
         self.refs = {}
         self.outputs = {}
         self.total_bytes = 0
@@ -161,6 +175,31 @@ class Operation:
     def gaps(self, ref):
         return self.refs[ref][3].get("gaps", [])
 
+    def check_sources(self, db=None):
+        require(not self.cancel or not self.cancel.is_set(), "处理已取消", "CANCELLED")
+        if db is None:
+            with self.vault.open() as session:
+                session.execute("BEGIN")
+                return self._check(session, False)
+        return self._check(db, True)
+
+    def _check(self, db, verify_content):
+        sources = []
+        raw = "raw" if verify_content else "NULL"
+        for ref, (sha, expires, granted, meta) in self.refs.items():
+            current = db.execute(
+                f"SELECT sha,expires,permissions,info,{raw} FROM material WHERE id=? AND scope=?",
+                (ref, self.scope),
+            ).fetchone()
+            require(
+                current and expires > time.time()
+                and current[:4] == (sha, expires, pack(sorted(granted)), pack(meta))
+                and (not verify_content or digest(current[4]) == sha),
+                "处理期间材料已撤销或变更", "ACCESS_DENIED",
+            )
+            sources.append(dict(ref=ref, sha256=sha, revision=digest(pack(current[:4]).encode())))
+        return sources
+
     def write(self, raw, **meta):
         label = "clip_" + secrets.token_urlsafe(20)
         self.outputs[label] = (raw, meta)
@@ -177,22 +216,14 @@ class Operation:
             require(self.refs)
             expiry = min(v[1] for v in self.refs.values())
             permissions = set.intersection(*(v[2] for v in self.refs.values()))
-            for ref, (sha, _, _, _) in self.refs.items():
-                require(
-                    db.execute(
-                        "SELECT 1 FROM material WHERE id=? AND scope=? AND sha=? AND expires>?",
-                        (ref, self.scope, sha, now),
-                    ).fetchone(),
-                    "处理期间材料已撤销",
-                    "ACCESS_DENIED",
-                )
+            sources = self.check_sources(db)
             if method == "prepare_playback":
                 expiry = min(expiry, now + 60)
                 permissions = {"playback-only"}
             outputs = {}
             for key, (raw, meta) in self.outputs.items():
                 child = self.vault.insert(
-                    db, self.scope, raw, permissions - {"voice"}, expiry, meta, key
+                    db, self.scope, raw, permissions - {"voice", "audio"}, expiry, meta, key
                 )
                 db.executemany("INSERT INTO link VALUES (?,?)", [(child, p) for p in self.refs])
                 outputs[key] = dict(ref=child, **meta)
@@ -204,7 +235,7 @@ class Operation:
                 result=result,
                 expires_at=expiry,
                 outputs=outputs,
-                inputs=[{"ref": k, "sha256": v[0]} for k, v in self.refs.items()],
+                inputs=sources,
                 usage={"local_input_bytes": self.total_bytes},
                 child_calls=[],
             )

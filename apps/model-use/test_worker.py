@@ -9,12 +9,15 @@ import base64
 import io
 import sys
 import sqlite3
+from array import array
+import math
 from PIL import Image, PngImagePlugin
 
 from worker import ACTIONS, MEDIA, execute
 
 sys.path.insert(0, str(MEDIA))
 from store import Vault, owner
+from signals import Audio
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -246,6 +249,76 @@ class Tests(unittest.TestCase):
         self.vision()
         self.server.redirect=True
         self.assertEqual(self.invoke("evaluate_signal",**self.args)["status"],"unconfirmed")
+        self.assertEqual(self.server.calls,1)
+
+    def audio(self):
+        self.vision()
+        self.route.update(audio=True)
+        pcm=array("h",(round(5000*math.sin(i*2*math.pi*440/16000)) for i in range(16000)))
+        self.wave=Audio(16000,pcm).wav()
+        # Trailing untrusted RIFF data must not be relayed.
+        self.sound=self.vault.ingest(self.scope,self.wave+b"PRIVATE",60,["analyze","audio"])
+        self.audio_args=dict(request_id="audio",question="check",evidence=[self.sound,"orig"])
+
+    def test_audio_evidence_and_replay(self):
+        self.audio()
+        models=self.invoke("list_models",modality="audio")["items"]
+        self.assertEqual(models[0]["actions"],["evaluate_signal","extract_fields"])
+        self.assertFalse(models[0]["limits"]["audio"]["with_image"])
+        self.assertFalse(self.invoke("list_models",modality="audio",capability="embed")["items"])
+        reply=self.invoke("evaluate_signal",**self.audio_args)
+        self.assertEqual(reply["result"]["answer"],"yes")
+        self.assertEqual(reply["inputs"],[dict(index=0,modality="audio",checked=[0,1000],gaps=[]),
+                                          dict(index=1,modality="text")])
+        prompt,attachment=self.server.last["messages"][-1]["content"]
+        self.assertEqual(json.loads(prompt["text"])["inputs"],["Attached audio, input index 0","a"])
+        self.assertEqual(attachment["type"],"input_audio")
+        self.assertEqual(attachment["input_audio"]["format"],"wav")
+        self.assertEqual(base64.b64decode(attachment["input_audio"]["data"]),self.wave)
+        self.assertNotIn(self.sound,json.dumps(self.server.last))
+        db=Path(self.config["db"]).read_bytes()
+        self.assertNotIn(self.wave,db)
+        self.assertNotIn(base64.b64encode(self.wave),db)
+        self.assertEqual(reply,self.invoke("get_operation",request_id="audio"))
+        self.assertEqual(reply,self.invoke("evaluate_signal",**self.audio_args))
+        self.assertEqual(self.server.calls,1)
+        fields=self.invoke("extract_fields",request_id="heard",question="extract",sources=[self.sound],
+                           output_schema=dict(type="object",properties={"name":{"type":"string"}}))
+        self.assertEqual(fields["result"]["evidence"],{"name":[0]})
+        self.vault.clean(self.sound)
+        for action,args in [("evaluate_signal",self.audio_args),("get_operation",{"request_id":"audio"}),
+                            ("get_operation",{"request_id":"heard"})]:
+            with self.assertRaises(ValueError):
+                self.invoke(action,**args)
+        self.assertEqual(self.server.calls,2)
+
+    def test_audio_fails_closed(self):
+        self.audio()
+        for rights in [["analyze"],["analyze","voice"]]:
+            clip=self.vault.ingest(self.scope,self.wave,60,rights)
+            with self.assertRaises(ValueError):
+                self.invoke("evaluate_signal",**dict(self.audio_args,evidence=[clip]))
+        for material,gaps in [(self.wave,[[110,180]]),
+                              (Audio(16000,array("h",[0])*260000).wav(),[]),
+                              (Audio(8000,array("h",[0])*8000).wav(),[])]:
+            clip=self.vault.ingest(self.scope,material,60,["analyze","audio"],gaps)
+            with self.assertRaises(ValueError):
+                self.invoke("evaluate_signal",**dict(self.audio_args,evidence=[clip]))
+        for forbidden in [[self.clip,self.sound],[self.sound,self.sound],[dict(ref=self.sound)]]:
+            with self.assertRaises(ValueError):
+                self.invoke("evaluate_signal",**dict(self.audio_args,evidence=forbidden))
+        self.route["audio"]=False
+        self.assertFalse(self.invoke("list_models",modality="audio")["items"])
+        with self.assertRaises(ValueError):
+            self.invoke("evaluate_signal",**self.audio_args)
+        self.route.update(audio=True,location="remote")
+        with self.assertRaises(ValueError):
+            self.invoke("evaluate_signal",**self.audio_args)
+        self.assertEqual(self.server.calls,0)
+        self.route["location"]="local"
+        self.server.revoke=lambda: self.vault.clean(self.sound)
+        with self.assertRaises(ValueError):
+            self.invoke("evaluate_signal",**self.audio_args)
         self.assertEqual(self.server.calls,1)
 
 

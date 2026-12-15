@@ -168,7 +168,7 @@
       }
     },
     "identify_speaker": {
-      "description": "获准独立单人音轨的匿名说话线索，未配置离线声纹模型时不可用",
+      "description": "获准音轨的匿名发言区间、重叠提示及独立候选声纹线索。短语或冲突可未知，不能确认身份。需本机模型",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -183,6 +183,8 @@
           },
           "candidates": {
             "type": "array",
+            "maxItems": 5,
+            "uniqueItems": true,
             "items": {
               "type": "string"
             }

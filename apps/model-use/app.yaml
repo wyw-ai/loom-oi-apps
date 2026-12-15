@@ -64,7 +64,7 @@
       }
     },
     "evaluate_signal": {
-      "description": "依获准证据回答，证据不足返回空判断。支持图像的本机路线可单独传一个 media-use 静态 PNG 引用。",
+      "description": "依获准证据回答，证据不足返回空判断。本机启用对应模态后可传一张静态 PNG 或一段 WAV 引用，音频可附获准文字材料。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -100,7 +100,7 @@
       }
     },
     "extract_fields": {
-      "description": "从指定材料提取结构化字段及依据。",
+      "description": "从授权文字材料或支持的本机 WAV 引用提取结构化字段及依据。",
       "input_schema": {
         "type": "object",
         "properties": {

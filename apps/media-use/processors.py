@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -72,23 +73,68 @@ def ocr(image, box, languages):
 
 
 class Speech:
-    """Optional offline ASR with preinstalled Vosk models. No model acquisition."""
+    """Operator-selected offline backends, never acquire models at runtime."""
 
     def __init__(self, cfg):
         self.cfg = cfg
         self.model = None
         self.spk = None
+        self.index = None
+        if cfg.get("speaker_backend") == "campplus":
+            from speakers import SpeakerIndex
+
+            self.index = SpeakerIndex(cfg)
+
+    def sapi(self, audio):
+        path = Path(self.cfg.get("sapi_script") or "")
+        require(
+            os.name == "nt" and path.is_absolute() and not str(path).startswith("\\")
+            and path.name == "speech.ps1" and path.is_file(),
+            "请配置本机离线中文听写脚本", "UNAVAILABLE",
+        )
+        require(250 <= audio.duration <= 15000, "每段中文听写限 0.25 到 15 秒")
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        try:
+            task = subprocess.run(
+                [str(shell), "-NoProfile", "-NonInteractive", "-File", str(path),
+                 "-Mode", "transcribe"],
+                input=audio.wav(), capture_output=True, timeout=25,
+            )
+            require(task.returncode in (0, 2), "本机中文听写失败", "UNAVAILABLE")
+            text = task.stdout.decode("utf8").strip() if task.returncode == 0 else ""
+        except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+            raise Problem("本机中文听写不可用", "UNAVAILABLE") from exc
+        return dict(
+            method="sapi-ms-2052-80-desk", checked=[0, audio.duration],
+            words=[dict(text=text, from_ms=0, to_ms=audio.duration)] if text else [],
+            gaps=[] if text else [[0, audio.duration]],
+            limits=["时刻仅指整段输入范围，无逐字时间戳。没有听写结果不代表没有说话。"],
+        )
 
     def run(self, op, p, compare):
         permissions = {"analyze", "voice"} if compare else {"analyze"}
         audio = Audio.decode(op.read(p["audio"], permissions))
         start, end = interval(p, audio.duration)
         candidates = p.get("candidates", [])
-        require(len(candidates) <= 5)
+        require(len(candidates) <= 5 and len(set(candidates)) == len(candidates)
+                and p["audio"] not in candidates, "请提供至多五个独立的候选引用")
         samples = [Audio.decode(op.read(ref, permissions)) for ref in candidates]
+        require(all(op.refs[ref][0] != op.refs[p["audio"]][0] for ref in candidates),
+                "不能把原片段本身作为声纹候选")
         require(all(a.rate == 16000 for a in [audio, *samples]), "离线语音模型需要 16 kHz PCM16 单声道")
+        asr = self.cfg.get("asr_backend", "vosk")
+        language = "zh-CN" if asr == "sapi" else self.cfg.get("language")
         if p.get("language"):
-            require(p["language"] == self.cfg.get("language"), "未配置该语种的模型", "UNAVAILABLE")
+            require(p["language"] == language, "未配置该语种的模型", "UNAVAILABLE")
+        if not compare and asr == "sapi":
+            return self.sapi(audio)
+        if compare and self.index:
+            try:
+                return self.index.identify(op, p, audio, samples, start, end)
+            except (ImportError, RuntimeError, OSError, ValueError) as exc:
+                raise Problem("无法执行本机离线声纹和分段模型", "UNAVAILABLE") from exc
+        require((compare and self.cfg.get("speaker_backend", "vosk") == "vosk")
+                or (not compare and asr == "vosk"), "未配置该离线模型", "UNAVAILABLE")
         model = self.cfg.get("asr_model")
         speaker = self.cfg.get("speaker_model")
         require(

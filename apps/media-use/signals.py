@@ -6,7 +6,7 @@ import sys
 import wave
 from array import array
 from dataclasses import dataclass
-from statistics import mean
+from statistics import mean, median
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -213,6 +213,65 @@ def periodicity(samples, rate):
     return round(rate / length, 1)
 
 
+def acoustic_period(samples, rate):
+    # Use zero crossings on simple tones. Speech harmonics introduce extra
+    # crossings, so also look for a strong repeated waveform in a bounded band.
+    tone = periodicity(samples, rate)
+    if tone is not None:
+        # A strong second harmonic can create two equally spaced crossings.
+        lag = round(rate / tone)
+        repeated = sum(a*b for a, b in zip(samples, samples[lag:]))
+        energy = sum(v*v for v in samples[:-lag])
+        if repeated >= 0.85 * energy:
+            return tone
+    step = max(1, rate // 4000)
+    points = [sum(samples[k:k + step]) / step for k in range(0, len(samples) - step + 1, step)]
+    center = mean(points)
+    x = [v - center for v in points]
+    squares = [0.0]
+    for v in x:
+        squares.append(squares[-1] + v * v)
+    best = 0
+    peaks = []
+    last = previous = None
+    for lag in range(int(rate / step / 450), int(rate / step / 65) + 2):
+        length = math.sqrt(squares[-1-lag] * (squares[-1] - squares[lag]))
+        if not length:
+            return None
+        score = sum(a * b for a, b in zip(x, x[lag:])) / length
+        if previous is not None and previous < last >= score:
+            best = max(best, last)
+            peaks.append((last, lag - 1 + 0.5 * (previous-score) / (previous - 2*last + score)))
+        previous, last = last, score
+    for score, lag in peaks:
+        if score >= max(0.78, best * 0.92):
+            return round(rate / step / lag, 1)
+
+
+def changes_in_sound(runs, impulses, checked):
+    events = []
+    for start, end in checked:
+        # A missing interval terminates a run. Never treat a dropout as a cessation.
+        transient = [x for x in impulses if start <= x["from_ms"] < end]
+        if len(transient) >= 3 and end - transient[-1]["to_ms"] >= 300:
+            a = transient[-1]["to_ms"]
+            events.append(dict(kind="no_further_transients", from_ms=a, to_ms=end,
+                               prior_count=len(transient), prior_from_ms=transient[0]["from_ms"],
+                               background_active=any(
+                                   item["active"] and item["from_ms"] <= a and item["to_ms"] >= end
+                                   for item in runs)))
+    for run in runs:
+        periods = [p for p in run.get("periodic_hz", []) if p["hz"] is not None]
+        if len(periods) >= 4:
+            left = median(p["hz"] for p in periods[:2])
+            right = median(p["hz"] for p in periods[-2:])
+            events.append(dict(kind="periodic_change", from_ms=periods[0]["at_ms"],
+                               to_ms=periods[-1]["at_ms"] + 60, first_hz=round(left, 1),
+                               last_hz=round(right, 1), delta_hz=round(right - left, 1),
+                               valid_windows=len(periods)))
+    return sorted(events, key=lambda x: x["from_ms"])
+
+
 def sounds(audio, gaps):
     # Threshold and intervals are deliberately observable, not semantic labels.
     runs = []
@@ -232,18 +291,19 @@ def sounds(audio, gaps):
         item["rms_dbfs"] = dbfs(math.sqrt(item.pop("energy") / len(audio.cut(t, end).pcm)))
         if item["active"]:
             item["periodic_hz"] = [
-                dict(at_ms=p, hz=periodicity(audio.cut(p, p + 60).pcm, audio.rate))
+                dict(at_ms=p, hz=acoustic_period(audio.cut(p, p + 60).pcm, audio.rate))
                 for p in range(t, end - 59, 60)
             ]
     return dict(
         observations=runs,
         transients=impulses,
+        changes=changes_in_sound(runs, impulses, checked),
         interpretations=[],
         peak_dbfs=dbfs(peak) if checked else None,
-        method="10 ms RMS >= -42 dBFS, positive zero crossings / 60 ms, peak derivative > max(0.06 FS, 3 x RMS), floor -90.31 dBFS",
+        method="10 ms RMS >= -42 dBFS, 60 ms positive zero crossings or autocorrelation >= 0.78, peak derivative > max(0.06 FS, 3 x RMS), floor -90.31 dBFS",
         checked=checked,
         gaps=gaps,
-        limits=["低电平不等于说话停顿。周期不确定身份或情绪。短促脉冲可来自多种声源。"],
+        limits=["低电平不等于说话停顿。周期不确定身份或情绪。短促脉冲可来自多种声源。背景持续仅指可测电平，不能确认音乐或键盘。"],
     )
 
 
