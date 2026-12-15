@@ -1,6 +1,6 @@
 # media-use · 已有材料的加工与理解
 
-**目标契约，待实现。** `apps/media-use/` 接收受控材料引用，输入可以是 File Store 原件、原渠道提供的片段或尚在可读期的端侧缓冲。采集和实际输出由 [device-media](device-media.md) 执行。制作、读取和公开播放的许可各自核验。
+**目标契约。** [本机实现、可用格式与验证范围](../../../apps/media-use/README.md)只处理运营者显式授权的有限副本。目标是接收 File Store 原件、原渠道提供的片段或尚在可读期的端侧缓冲等受控材料引用。采集和实际输出由 [device-media](device-media.md) 执行。制作、读取和公开播放的许可各自核验。
 
 ## Action
 

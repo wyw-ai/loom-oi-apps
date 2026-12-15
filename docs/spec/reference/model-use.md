@@ -1,6 +1,6 @@
 # model-use · 一次推理
 
-**目标契约，待实现。** 包位于 `apps/model-use/`。调用者可以是规则、Code Mode、普通 OIApp 或 Agent。只传本次问题与获准材料，不创建 Agent、Session、对话历史或新的任务循环。可单独安装，不要求 One、RA 或 Magpie 管理端在线。
+**实现范围。** [本机应用](../../../apps/model-use/README.md) 已有七个动作和文本推理适配，音视频和设备实测仍按下文目标验收。调用者可以是规则、Code Mode、普通 OIApp 或 Agent。只传本次问题与获准材料，不创建 Agent、Session、对话历史或新的任务循环。可单独安装，不要求 One、RA 或 Magpie 管理端在线。
 
 ## Action
 

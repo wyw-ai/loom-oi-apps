@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "app": {
+    "code": "model-use"
+  },
+  "runtime": {
+    "command": [
+      "python",
+      "-B",
+      "worker.py"
+    ]
+  },
+  "actions": {
+    "list_models": {
+      "description": "列出本次可用的用途、模型和输入限制。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "capability": {
+            "type": "string",
+            "minLength": 1
+          },
+          "modality": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "generate": {
+      "description": "对本次材料完成一次生成，按可选结构校验。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "instruction": {
+            "type": "string",
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "output_schema": {
+            "type": "object"
+          },
+          "model_ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "inputs",
+          "instruction",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "evaluate_signal": {
+      "description": "依获准证据回答，证据不足返回空判断。支持图像的本机路线可单独传一个 media-use 静态 PNG 引用。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "model_ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "question",
+          "evidence",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "extract_fields": {
+      "description": "从指定材料提取结构化字段及依据。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1
+          },
+          "output_schema": {
+            "type": "object"
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "sources",
+          "question",
+          "output_schema",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "embed": {
+      "description": "按输入顺序计算向量，核对空间版本后再比较。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "inputs",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rerank": {
+      "description": "仅重排携带唯一 id 的给定候选。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "object"
+          },
+          "candidates": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "query",
+          "candidates",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_operation": {
+      "description": "查原请求和用量，不重复推理。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

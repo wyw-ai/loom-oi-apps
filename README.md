@@ -1,6 +1,6 @@
 # Loom OI Apps
 
-公开、可复用的 OIApp 集合。**目前是目标布局，应用源码尚未迁入。** 一个仓库可以独立构建、测试和发布多个包。用户按需安装应用，无须检出整个集合。
+公开、可复用的 OIApp 集合。当前已提供 [media-use 本地处理包](apps/media-use/README.md) 和 [model-use 推理包](apps/model-use/README.md)，其余目录为目标布局。一个仓库可以独立构建、测试和发布多个包。用户按需安装应用，无须检出整个集合。
 
 [目标与规范](docs/spec/README.md) · [独立推理、现场操作和媒体交付的联验](docs/spec/goals/inference-and-media.md) · [从第一次进游戏到复用感知和操作程序](docs/spec/goals/inference-and-media.md#wow)
 

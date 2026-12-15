@@ -1,0 +1,325 @@
+{
+  "version": 1,
+  "app": {
+    "code": "media-use"
+  },
+  "runtime": {
+    "command": [
+      "python",
+      "-B",
+      "worker.py"
+    ]
+  },
+  "actions": {
+    "crop_image": {
+      "description": "按源图像像素矩形 x,y,width,height 裁图",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string"
+          },
+          "region": {
+            "type": "object"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "region",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "sample_frames": {
+      "description": "按毫秒区间抽帧并返回实际时刻和线索",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "type": "string"
+          },
+          "from_ms": {
+            "type": "integer"
+          },
+          "to_ms": {
+            "type": "integer"
+          },
+          "step_ms": {
+            "type": "integer"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "video",
+          "from_ms",
+          "to_ms",
+          "step_ms",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "make_image_grid": {
+      "description": "拼图并映射到源帧坐标",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "columns": {
+            "type": "integer"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "images",
+          "columns",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "render_media": {
+      "description": "分轨截取与合成单声道 PCM16 WAV",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "format": {
+            "type": "object"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tracks",
+          "format",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "read_ocr": {
+      "description": "用本地 Tesseract 核对原图文字与位置",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string"
+          },
+          "region": {
+            "type": "object"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "transcribe_audio": {
+      "description": "使用已配置的本机离线语音模型转写单声道，缺模型明确失败",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "audio": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "identify_speaker": {
+      "description": "获准独立单人音轨的匿名说话线索，未配置离线声纹模型时不可用",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "audio": {
+            "type": "string"
+          },
+          "from_ms": {
+            "type": "integer"
+          },
+          "to_ms": {
+            "type": "integer"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio",
+          "from_ms",
+          "to_ms",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "detect_sound": {
+      "description": "测量音频 audio 的声音、静音、停顿、短提示、音高和电平变化。低电平区间见 active=false，时长为 duration_ms。不能据此判断情绪。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "audio": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio",
+          "question",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "locate_video": {
+      "description": "检查帧间变化与闪光，核实对应时段",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "video": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "from_ms": {
+            "type": "integer"
+          },
+          "to_ms": {
+            "type": "integer"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "video",
+          "question",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "inspect_image": {
+      "description": "检查颜色、亮度及相邻图像差异",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "question": {
+            "type": "string"
+          },
+          "context_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "images",
+          "question",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "prepare_playback": {
+      "description": "生成限时、静音的指定时段播放引用，不负责输出",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "media": {
+            "type": "string"
+          },
+          "range": {
+            "type": "object"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "media",
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_operation": {
+      "description": "按原请求号查结果，不重复加工",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
