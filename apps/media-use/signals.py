@@ -208,7 +208,7 @@ def periodicity(samples, rate):
         return None
     periods = [b - a for a, b in zip(crossings, crossings[1:])]
     length = mean(periods)
-    if not 65 <= rate / length <= 2000 or max(abs(v - length) for v in periods) > 0.1 * length:
+    if max(abs(v - length) for v in periods) > 0.1 * length:
         return None
     return round(rate / length, 1)
 
@@ -218,13 +218,21 @@ def acoustic_period(samples, rate):
     # crossings, so also look for a strong repeated waveform in a bounded band.
     tone = periodicity(samples, rate)
     if tone is not None:
+        # A regular out-of-band tone is not evidence for a subharmonic.
+        if not 65 <= tone <= 2000:
+            return None
         # A strong second harmonic can create two equally spaced crossings.
         lag = round(rate / tone)
-        repeated = sum(a*b for a, b in zip(samples, samples[lag:]))
-        energy = sum(v*v for v in samples[:-lag])
-        if repeated >= 0.85 * energy:
+        repeated = sum(a * b for a, b in zip(samples, samples[lag:]))
+        energy = sum(v * v for v in samples[:-lag]) * sum(v * v for v in samples[lag:])
+        if energy and repeated >= 0.85 * math.sqrt(energy):
             return tone
-    step = max(1, rate // 4000)
+    # A quiet lead-in or codec ringing can spoil the first crossing. Keep
+    # the same 65–2000 Hz search band in the fallback, with at least four
+    # samples per cycle. Otherwise the first visible peak of 660 Hz can
+    # correspond to two cycles and be mistaken for 330 Hz.
+    step = max(1, rate // 8000)
+    effective_rate = rate / step
     points = [sum(samples[k:k + step]) / step for k in range(0, len(samples) - step + 1, step)]
     center = mean(points)
     x = [v - center for v in points]
@@ -234,18 +242,23 @@ def acoustic_period(samples, rate):
     best = 0
     peaks = []
     last = previous = None
-    for lag in range(int(rate / step / 450), int(rate / step / 65) + 2):
+    for lag in range(int(effective_rate / 2000) - 1, int(effective_rate / 65) + 2):
         length = math.sqrt(squares[-1-lag] * (squares[-1] - squares[lag]))
         if not length:
             return None
         score = sum(a * b for a, b in zip(x, x[lag:])) / length
         if previous is not None and previous < last >= score:
-            best = max(best, last)
-            peaks.append((last, lag - 1 + 0.5 * (previous-score) / (previous - 2*last + score)))
+            # Compare interpolated peaks so a fractional period need not
+            # lose to a later multiple closer to a whole number of samples.
+            offset = 0.5 * (previous - score) / (previous - 2 * last + score)
+            peak = last + 0.25 * (score - previous) * offset
+            hz = effective_rate / (lag - 1 + offset)
+            best = max(best, peak)
+            peaks.append((peak, hz))
         previous, last = last, score
-    for score, lag in peaks:
+    for score, hz in peaks:
         if score >= max(0.78, best * 0.92):
-            return round(rate / step / lag, 1)
+            return round(hz, 1) if 65 <= hz <= 2000 else None
 
 
 def changes_in_sound(runs, impulses, checked):

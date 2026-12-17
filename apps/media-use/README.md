@@ -16,6 +16,10 @@ python -B test_oi.py
 
 若同时检出了 3d-scene-use，运行 `python -B test_oi.py --music-room`。测试进程给本机 OIC 加载两个包，进入样例房间、走近摆锤、推一下。只给本机分析器授权本轮生成的一帧及两段 WAV。从波形测得 660、330 Hz 才通过，不能用碰撞事件自带的音高当测量结果。
 
+起音周期回归可用 `python -B -m unittest test_media.TestMedia.test_attack_keeps_higher_frequencies`。它在 8、16、44.1、48 kHz 下各测五种带低电平前导和衰减的音。WebM 录屏中的 Opus 起音曾让过零间隔不稳定，旧版自相关只搜索到 450 Hz，将 660 Hz 的两个周期误当成一个周期。现在两条路径都按 65–2000 Hz 查验，并比较插值后的相关峰。混合声、噪声和接近频带边界的信号仍可能无法判断。
+
+要用浏览器重新录制、解码、授权分析再撤权，可在相邻的 3d-scene-use 仓库按 `docs/mapping.md` 运行 `python -B tests/recording_e2e.py --report dist/recording-check.json`。验收记录在该仓库的 `docs/validation/recordings-20261216.json`。
+
 ## 装配
 
 1. 将本目录的 `app.yaml`、`worker.py`、`store.py`、`signals.py`、`processors.py`、`speakers.py` 交给已安装依赖的 OIC。清单采用 OI 协议 1。OIC 的 `app_config` 中给 `media-use` 配置 `store`，取值为专用 SQLite 文件的绝对路径，父目录须存在且仅授权账号可访问。

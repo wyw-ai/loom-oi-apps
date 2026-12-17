@@ -143,6 +143,38 @@ class TestMedia(unittest.TestCase):
         self.assertEqual(frames["gaps"], [[310, 350]])
         self.assertEqual([f["actual_ms"] for f in frames["frames"]], [350])
 
+    def test_attack_keeps_higher_frequencies(self):
+        # A short quiet lead-in disrupts the first crossing interval, as in
+        # the decoded Opus recording of a collision in the scene client.
+        for rate in (8000, 16000, 44100, 48000):
+            for hz in (330, 523.25, 660, 880, 1200):
+                with self.subTest(rate=rate, hz=hz):
+                    pcm = array("h")
+                    for i in range(rate * 60 // 1000):
+                        t = i / rate - .004
+                        if t < 0:
+                            value = 5 * math.sin(i * .37)
+                        else:
+                            envelope = min(1, t / .007) * math.exp(-24 * t)
+                            value = 7500 * envelope * math.sin(t * hz * math.tau)
+                        pcm.append(round(value))
+                    ref = self.vault.ingest(SCOPE, Audio(rate, pcm).wav(), 60, ["analyze"])
+                    result = self.invoke(
+                        "detect_sound", f"tone-{rate}-{hz}", audio=ref, question="起音频率"
+                    )["result"]
+                    periods = result["observations"][0]["periodic_hz"]
+                    self.assertAlmostEqual(periods[0]["hz"], hz, delta=hz * .005)
+
+    def test_regular_out_of_band_tone_does_not_become_a_lower_tone(self):
+        for rate in (8000, 44100):
+            pcm = array("h", (
+                round(3000 * math.sin(i * math.tau * 2400 / rate))
+                for i in range(rate * 60 // 1000)
+            ))
+            ref = self.vault.ingest(SCOPE, Audio(rate, pcm).wav(), 60, ["analyze"])
+            result = self.invoke("detect_sound", rate, audio=ref, question="音高")["result"]
+            self.assertIsNone(result["observations"][0]["periodic_hz"][0]["hz"])
+
     def test_voice_like_harmonics_and_trend(self):
         pcm = array("h")
         for f in (210, 165):
