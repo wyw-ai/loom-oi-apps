@@ -49,7 +49,7 @@ def synth(voice, text):
 
 def run(config):
     worker = Worker(config)
-    ctx = {"vmcp_id": "lab", "access_identity": "tester"}
+    ctx = {"instance_ref": "lab", "access_identity": "tester"}
     scope = owner(*ctx.values())
     cancel = threading.Event()
     number = 0

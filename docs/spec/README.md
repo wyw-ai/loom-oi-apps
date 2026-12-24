@@ -16,4 +16,4 @@
 | Code Mode 和 computer-use 在同一台或不同电脑，如何授权、取帧、停手和上报 | [执行位置与数据路径](architecture/inference-and-media.md#placement) · [设备侧联验](goals/inference-and-media.md#placement-trial) |
 | 发布给规则、换执行机器、核对费用、撤销材料 | [调用身份、材料与回执](architecture/inference-and-media.md) |
 
-独立安装各包，只发布部署支持的成员。`device-media` 表示设备媒体 Service 的接口，首期与 `computer-use` 共用端侧驱动。
+独立安装各包，只发布部署支持的成员。`device-media` 表示设备媒体实例的接口，首期与 `computer-use` 共用端侧驱动。

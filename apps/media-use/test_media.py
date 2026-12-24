@@ -16,7 +16,7 @@ from signals import Audio, Problem, png
 from store import Operation, owner
 from worker import Worker
 
-CONTEXT = {"vmcp_id": "studio", "access_identity": "consumer:studio:LAB_CONSUMER"}
+CONTEXT = {"instance_ref": "studio", "access_identity": "consumer:studio:LAB_CONSUMER"}
 SCOPE = owner("studio", CONTEXT["access_identity"])
 
 
@@ -36,9 +36,9 @@ def video():
     return data.getvalue()
 
 
-def inputs(vault):
+def inputs(vault, scope=SCOPE):
     return [
-        vault.ingest(SCOPE, raw, 120, {"analyze", "derive", "playback"}) for raw in (audio(), video())
+        vault.ingest(scope, raw, 120, {"analyze", "derive", "playback"}) for raw in (audio(), video())
     ]
 
 
@@ -54,6 +54,15 @@ class TestMedia(unittest.TestCase):
 
     def invoke(self, name, num, ctx=CONTEXT, **kwargs):
         return self.worker.invoke(name, dict(request_id=str(num), **kwargs), ctx, self.cancel)
+
+    def test_isolation_by_instance_and_identity(self):
+        self.invoke("detect_sound", 1, audio=self.audio, question="pitch")
+        for ctx in ({"access_identity": CONTEXT["access_identity"], "vmcp_id": "studio"},
+                    dict(CONTEXT, instance_ref="other"), dict(CONTEXT, access_identity="stranger")):
+            with self.assertRaises(Problem):
+                self.invoke("get_operation", 1, ctx)
+            with self.assertRaises(Problem):
+                self.invoke("detect_sound", 2, ctx, audio=self.audio, question="pitch")
 
     def test_signals(self):
         result = self.invoke("detect_sound", 1, audio=self.audio, question="语气如何")["result"]

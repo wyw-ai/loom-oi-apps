@@ -15,14 +15,14 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from store import Vault
-from test_media import SCOPE, inputs
+from store import Vault, owner
+from test_media import inputs
 from worker import ACTIONS as MANIFEST
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def play(call, vault):
+def play(call, vault, scope):
     """Route the room's rendered samples, not event labels, through the local analyzer."""
     entry = call("enter_world", world="music-room", operation_id="entry")
     ball = next(v["target"] for v in entry["visible"] if v["shape"] == "sphere")
@@ -38,7 +38,7 @@ def play(call, vault):
 
     def grant(data):
         return vault.ingest(
-            SCOPE, base64.b64decode(data.split(",", 1)[1], validate=True), 60, ["analyze"]
+            scope, base64.b64decode(data.split(",", 1)[1], validate=True), 60, ["analyze"]
         )
 
     image = grant(sight["image"])
@@ -64,7 +64,7 @@ def play(call, vault):
 
 
 def run(room=False):
-    oi = ROOT.parent / "loom-oi"
+    oi = Path(os.environ.get("LOOM_OI_DIR", ROOT.parent / "loom-oi"))
     with tempfile.TemporaryDirectory(prefix="media-oi-") as tmp, ExitStack() as stack:
         root = Path(tmp)
         with socket.socket() as sock:
@@ -74,22 +74,16 @@ def run(room=False):
         origin = "http://" + listen
         cfg = {key: secrets.token_hex(32) for key in ("LAB_ADMIN", "LAB_CHANNEL", "LAB_CONSUMER")}
         vault = Vault(root / "media.sqlite")
-        audio, video = inputs(vault)
         server = {
             "version": 1,
             "state_dir": ".ois",
             "server": dict(listen=listen, public_url=origin, data_file="state.json"),
             "admin": {"token_env": "LAB_ADMIN"},
             "channels": {"lab": {"expected_host_id": "lab", "credential_env": "LAB_CHANNEL"}},
-            "services": {
-                "studio": {
-                    "access": {"credential_env": "LAB_CONSUMER"},
-                    "actions": [
-                        {"name": k, "source": {"channel": "lab", "app": "media-use", "action": k}}
-                        for k in MANIFEST
-                    ],
-                }
-            },
+            "instance_grants": [
+                dict(channel="lab", app="media-use", actions=list(MANIFEST),
+                     access={"credential_env": "LAB_CONSUMER"})
+            ],
         }
         (root / "channel.key").write_text(cfg["LAB_CHANNEL"])
         client = {
@@ -118,10 +112,10 @@ def run(room=False):
                 "url": f"http://127.0.0.1:{studio.server_port}",
                 "token": app_key,
             }
-            for name in ("enter_world", "perceive", "act", "leave_world"):
-                server["services"]["studio"]["actions"].append(
-                    dict(name=name, source=dict(channel="lab", app="scene-use", action=name))
-                )
+            server["instance_grants"].append(
+                dict(channel="lab", app="scene-use", actions=["enter_world", "perceive", "act", "leave_world"],
+                     access={"credential_env": "LAB_CONSUMER"})
+            )
         env = {
             k: v
             for k, v in os.environ.items()
@@ -163,29 +157,46 @@ def run(room=False):
             raise RuntimeError(result.stderr.decode(errors="replace")[:400])
         opener = build_opener(ProxyHandler({}))
 
+        headers = {"Authorization": "Bearer " + cfg["LAB_CONSUMER"]}
+        catalog = Request(origin + "/api/v1/consumer/instances", headers=headers)
+        expected = {grant["app"]: set(grant["actions"]) for grant in server["instance_grants"]}
+        for _ in range(80):
+            try:
+                with opener.open(catalog, timeout=5) as reply:
+                    rows = [r for r in json.load(reply)["instances"] if r["ready"] and r["channel"] == "lab"]
+                if len(rows) == len(expected) and {row["app"] for row in rows} == expected.keys():
+                    break
+            except HTTPError as error:
+                error.close()
+            time.sleep(.1)
+        else:
+            raise RuntimeError("instances did not register")
+
+        routes = {}
+        for row in rows:
+            app = row["app"]
+            assert {item["name"] for item in row["actions"]} == expected[app]
+            for item in row["actions"]:
+                name = item["name"]
+                assert item["source"] == dict(channel="lab", app=app, action=name) and name not in routes
+                routes[name] = dict(instance_ref=row["id"], expected_source=item["source"])
+                if row.get("revision"):
+                    routes[name]["expected_revision"] = row["revision"]
+        ref = routes["detect_sound"]["instance_ref"]
+        scope = owner(ref, f"consumer:{ref}:LAB_CONSUMER")
+        audio, video = inputs(vault, scope)
+
         def call(name, **kwargs):
-            payload = json.dumps(dict(service="studio", action=name, arguments=kwargs)).encode()
+            payload = json.dumps(dict(**routes[name], action=name, arguments=kwargs)).encode()
             request = Request(
                 origin + "/api/v1/exec",
                 payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer " + cfg["LAB_CONSUMER"],
-                },
+                headers={**headers, "Content-Type": "application/json"},
             )
             with opener.open(request, timeout=12) as res:
                 return json.load(res)["result"]
 
-        for _ in range(80):
-            try:
-                report = call("detect_sound", request_id="one", audio=audio, question="pitch")
-                break
-            except HTTPError as err:
-                with err:
-                    reason = err.read().decode()[:300]
-                time.sleep(0.1)
-        else:
-            raise RuntimeError(reason)
+        report = call("detect_sound", request_id="one", audio=audio, question="pitch")
         assert report["result"]["observations"][1]["duration_ms"] == 820
         assert call("get_operation", request_id="one") == report
         clip = call("locate_video", request_id="two", video=video, question="flash")
@@ -202,7 +213,7 @@ def run(room=False):
                 assert "ACCESS_DENIED" in exc.read().decode()
         print("PASS local OIS -> OIC -> media-use: 820 ms quiet, 40 ms flash, grid, receipt, revoke")
         if room:
-            play(call, vault)
+            play(call, vault, scope)
 
 
 if __name__ == "__main__":

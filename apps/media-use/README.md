@@ -1,5 +1,7 @@
 # media-use 本地处理
 
+从 OIS 的 `GET /api/v1/consumer/instances` 核对目标通道和应用，将示例的 `inst-example` 换成该实例的 `id`。素材和回执按受信的 `context.instance_ref` 与 `context.access_identity` 隔离。不同实例使用同一素材时，持有方须分别授权。
+
 对已授权的有限材料进行测量、裁切和复核。程序不会主动打开屏幕、麦克风、URL 或用户指定的任意文件，也不会调用在线推理。授权入口仅由本机操作员运行。Agent 只能提交受控引用，不能自行录音、读取路径、延长权限或批准公开播放。
 
 ## 最短联验
@@ -23,11 +25,11 @@ python -B test_oi.py
 ## 装配
 
 1. 将本目录的 `app.yaml`、`worker.py`、`store.py`、`signals.py`、`processors.py`、`speakers.py` 交给已安装依赖的 OIC。清单采用 OI 协议 1。OIC 的 `app_config` 中给 `media-use` 配置 `store`，取值为专用 SQLite 文件的绝对路径，父目录须存在且仅授权账号可访问。
-2. 运行 `oic validate app.yaml`、`oic load app.yaml`。在 OIS 按需发布成员，例如服务名 `studio`，消费密钥来自环境变量 `LAB_CONSUMER`。不向匿名调用者开放。每个实例使用独立的库，禁止向同一受众开放库文件所在目录的通用文件工具。
-3. 本机操作员为准确的服务、调用者与用途导入材料。以下示例使用 OIS 静态消费身份。若使用配对授权，须换成相应的受信身份。确认参数中的库路径与上一步相同。
+2. 运行 `oic validate app.yaml`、`oic load app.yaml`。在 OIS 的 `instance_grants` 中按通道和应用授予所需动作，消费密钥来自环境变量 `LAB_CONSUMER`。不向匿名调用者开放。每个实例使用独立的库，禁止向同一受众开放库文件所在目录的通用文件工具。
+3. 本机操作员为准确的实例、调用者与用途导入材料。以下示例使用 OIS 静态消费身份。若使用配对授权，须换成相应的受信身份。确认参数中的库路径与上一步相同。
 
 ```shell
-python -B store.py --db /private/media.sqlite add sample.wav --service studio --identity consumer:studio:LAB_CONSUMER --ttl 300 --allow analyze
+python -B store.py --db /private/media.sqlite add sample.wav --instance-ref inst-example --identity consumer:inst-example:LAB_CONSUMER --ttl 300 --allow analyze
 ```
 
 命令会返回由程序分配、固定修订的 `clip_…` 引用。示例调用 `detect_sound` 的参数如下。
@@ -62,7 +64,7 @@ python -B store.py --db /private/media.sqlite prune
 | render_media、prepare_playback | 同采样率 WAV 截取与叠加，静音准备最多一分钟的受控播放引用 | 合成格式取 `{"container":"wav","codec":"pcm_s16le"}`。尚无实际设备播放、视频转码或跨机媒体传输 |
 | transcribe_audio | Windows SAPI 或本机 Vosk | SAPI 仅提供整段中文听写。Vosk 需另备 vosk 包、`asr_model` 模型目录和 `language` |
 | identify_speaker | 本机 CAM++ 与 pyannote，或 Vosk 单人声纹适配 | 16 kHz 单声道。CAM++ 支持匿名分段和重叠提示。Vosk 需额外配置 `speaker_model` 目录，限已知独立单人轨，无分段。两者均不绑定身份 |
-| get_operation | 按受信访问身份与 Service 隔离成功回执 | 单机存储，不跨 Host 复用 |
+| get_operation | 按受信访问身份与实例隔离成功回执 | 单机存储，不跨 Host 复用 |
 
 权限、真实设备、推理、File Store 的完整目标见[调用契约](../../docs/spec/reference/media-use.md)。只有支持的格式和离线依赖就绪时才发布对应成员。
 

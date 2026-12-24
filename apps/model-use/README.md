@@ -1,6 +1,8 @@
 # model-use
 
-给规则、程序和 Agent 做一次有依据的推理。OIC 加载 [app.yaml](app.yaml)，运行 Python 3.11 以上，先安装 [requirements.txt](requirements.txt)。进程从启动配置读取路由和授权。下面的本地示例需按实际 Service 更换身份、地址、模型名和密钥文件。
+从 OIS 的 `GET /api/v1/consumer/instances` 核对目标通道和应用，将示例的 `inst-example` 换成该实例的 `id`。素材和回执按受信的 `context.instance_ref` 与 `context.access_identity` 隔离。不同实例使用同一素材时，持有方须分别授权。
+
+给规则、程序和 Agent 做一次有依据的推理。OIC 加载 [app.yaml](app.yaml)，运行 Python 3.11 以上，先安装 [requirements.txt](requirements.txt)。进程从启动配置读取路由和授权。下面的本地示例需按实际实例更换实例引用、身份、地址、模型名和密钥文件。
 
 ```yaml
 db: /srv/models/receipts.sqlite
@@ -16,8 +18,8 @@ routes:
     timeout: 45
     actions: [generate, evaluate_signal, extract_fields]
 grants:
-  - service: perception
-    identity: consumer:perception:READER
+  - instance_ref: inst-example
+    identity: consumer:inst-example:READER
     routes: [local]
     default: local
     actions: [list_models, generate, evaluate_signal, extract_fields, get_operation]
@@ -26,16 +28,16 @@ grants:
 
 通过 `list_models` 查获准路线和实际动作。输入 `{"request_id":"summary-001","instruction":"用一句话概括","inputs":[{"text":"试音完成，两处有杂音。"}]}` 调用 `generate`。判定与抽取需要授权材料引用，由宿主在 materials 中配置每项的 `text`、秒级 UNIX 到期时间 `expires` 和 `actions`。来源和问题分开传入。只有上游实际提供 embeddings 或 rerank 接口时才配置相应动作。
 
-SQLite 保存请求摘要、来源引用、模型与修订、已知用量和结果。重试同一身份与 Service 的 `request_id` 前核对参数，按原权限查 `get_operation`。中断后结果可能是 `unconfirmed`，需要先核对上游。输出未通过校验时为 `invalid_output`。调用不会改写材料或自动建立长期记忆，也不会自动授权后续行动。运行 `python -B test_worker.py` 验证七项动作、图像授权、撤销、去重与过期处理。测试用本地模拟推理端检查协议，不需要显卡。
+SQLite 保存请求摘要、来源引用、模型与修订、已知用量和结果。重试同一身份与实例的 `request_id` 前核对参数，按原权限查 `get_operation`。中断后结果可能是 `unconfirmed`，需要先核对上游。输出未通过校验时为 `invalid_output`。调用不会改写材料或自动建立长期记忆，也不会自动授权后续行动。运行 `python -B test_worker.py` 验证七项动作、图像授权、撤销、去重与过期处理。测试用本地模拟推理端检查协议，不需要显卡。
 
 ## 本机图片判断
 
 部署者确认模型能读图片后，在上例的 `routes.local` 下加 `vision: true`，在同一调用人的 grant 下加 `media_store: /srv/media/material.sqlite`。素材库必须已经存在，路径必须是本机绝对路径。保留同级 [media-use](../media-use/) 的 `store.py` 和 `signals.py`，独立打包时可将这两个文件一同放进 worker 目录。推理端必须配置 `location: local` 和严格格式 `http://127.0.0.1:端口/v1`。图片请求禁用代理和重定向。部署者须确保该服务只做本机推理并关闭内容日志。
 
-先由持有方为这次 Service 和身份登记图片，示例中授权 15 分钟。
+先由持有方为这次实例和身份登记图片，示例中授权 15 分钟。
 
 ```sh
-python -B ../media-use/store.py --db /srv/media/material.sqlite add /srv/import/frame.png --service perception --identity consumer:perception:READER --ttl 900 --allow analyze vision
+python -B ../media-use/store.py --db /srv/media/material.sqlite add /srv/import/frame.png --instance-ref inst-example --identity consumer:inst-example:READER --ttl 900 --allow analyze vision
 ```
 
 Agent 先调用 `list_models`，传 `{"capability":"evaluate_signal","modality":"image"}`。在下例里把 `clip_...` 换成登记时得到的引用，再调用 `evaluate_signal`。

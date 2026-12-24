@@ -1,4 +1,4 @@
-"""OI protocol 1. Every material is pinned to context.access_identity and context.vmcp_id."""
+"""OI protocol 1. Every material is pinned to context.access_identity and context.instance_ref."""
 
 import json
 import sqlite3
@@ -32,7 +32,7 @@ class Worker:
 
     def invoke(self, handler, p, context, cancel):
         require(not cancel.is_set(), "请求已取消", "CANCELLED")
-        scope = owner(context.get("vmcp_id"), context.get("access_identity"))
+        scope = owner(context.get("instance_ref"), context.get("access_identity"))
         schema = ACTIONS[handler]["input_schema"]
         require(
             isinstance(p, dict) and set(schema["required"]) <= p.keys() <= schema["properties"].keys(),

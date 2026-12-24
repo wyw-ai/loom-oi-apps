@@ -70,7 +70,7 @@ def media_source(route, grant, ref, action, previous=None):
     try:
         path = Path(grant["media_store"]).resolve(strict=True)
         vault = store.Vault(path)
-        op = store.Operation(vault, store.owner(grant["service"], grant["identity"]))
+        op = store.Operation(vault, store.owner(grant["instance_ref"], grant["identity"]))
         with vault.open() as db:
             item = db.execute("SELECT info FROM material WHERE id=? AND scope=? AND expires>?",
                               (ref, op.scope, time.time())).fetchone()
@@ -300,8 +300,9 @@ def inference(route,action,args,inputs,query,out,attachment=None):
 
 def execute(config,frame):
     ctx=frame["context"]
-    service,identity=ctx["vmcp_id"],ctx["access_identity"]
-    grant,=[g for g in config["grants"] if g["identity"]==identity and g["service"]==service]
+    instance_ref,identity=ctx.get("instance_ref"),ctx.get("access_identity")
+    check(all(isinstance(v,str) and v.strip() for v in (instance_ref,identity)))
+    grant,=[g for g in config["grants"] if g["identity"]==identity and g["instance_ref"]==instance_ref]
     action=frame["handler"]
     args=frame.get("input",{})
     check(action in grant["actions"] and action in ACTIONS)
@@ -332,7 +333,7 @@ def execute(config,frame):
                                   inputs=inputs,location=v["location"],max_chars=v["max_chars"],limits=limits))
         return {"items":items}
     request=args["request_id"]
-    key=encode([service,identity,request])
+    key=encode([instance_ref,identity,request])
     with closing(sqlite3.connect(config["db"],isolation_level=None)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS operations(k TEXT PRIMARY KEY, signature TEXT, action TEXT, reply TEXT, sources TEXT)")
         db.execute("BEGIN IMMEDIATE")

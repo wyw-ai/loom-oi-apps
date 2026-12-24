@@ -68,12 +68,20 @@ class Tests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.material=dict(text="a",expires=time.time()+100,actions=list(ACTIONS))
         self.config=dict(db=str(Path(tmp.name)/"ops.db"),grants=[
-            dict(service="check",identity="owner",default="m",routes=["m"],actions=list(ACTIONS),materials={"orig":self.material})],
+            dict(instance_ref="check",identity="owner",default="m",routes=["m"],actions=list(ACTIONS),materials={"orig":self.material})],
             routes={"m":dict(model="t",revision="v1",location="local",max_chars=1000,actions=list(ACTIONS),
                              base_url=f"http://127.0.0.1:{self.server.server_port}")})
 
     def invoke(self,action,**args):
-        return execute(self.config,dict(handler=action,context=dict(vmcp_id="check",access_identity="owner"),input=args))
+        return execute(self.config,dict(handler=action,context=dict(instance_ref="check",access_identity="owner"),input=args))
+
+    def test_grants_are_bound_to_instance_and_identity(self):
+        for context in (dict(vmcp_id="check",access_identity="owner"),
+                        dict(instance_ref="other",access_identity="owner"),
+                        dict(instance_ref="check",access_identity="stranger")):
+            with self.assertRaises(ValueError):
+                execute(self.config,dict(handler="list_models",context=context,input={}))
+        self.assertEqual(self.server.calls,0)
 
     def test_all_actions(self):
         self.assertEqual(len(self.invoke("list_models")["items"]),1)

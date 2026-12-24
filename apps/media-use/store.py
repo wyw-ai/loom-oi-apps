@@ -21,13 +21,14 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def owner(service, identity):
+def owner(instance_ref, identity):
     require(
-        service and identity and not identity.startswith("anonymous:"),
+        isinstance(instance_ref, str) and instance_ref.strip()
+        and isinstance(identity, str) and identity.strip() and not identity.startswith("anonymous:"),
         "缺少受信调用身份",
         "ACCESS_DENIED",
     )
-    return digest(pack([service, identity]).encode())
+    return digest(pack([instance_ref, identity]).encode())
 
 
 class Vault:
@@ -261,7 +262,7 @@ if __name__ == "__main__":
     actions = cli.add_subparsers(dest="cmd", required=True)
     add = actions.add_parser("add")
     add.add_argument("file", type=Path)
-    add.add_argument("--service", required=True)
+    add.add_argument("--instance-ref", required=True)
     add.add_argument("--identity", required=True)
     add.add_argument("--ttl", type=int, default=900)
     add.add_argument("--allow", nargs="+", default=["analyze"])
@@ -278,7 +279,7 @@ if __name__ == "__main__":
             require(args.file.is_file() and args.file.stat().st_size <= 16 * 1024 * 1024)
             print(
                 vault.ingest(
-                    owner(args.service, args.identity),
+                    owner(args.instance_ref, args.identity),
                     args.file.read_bytes(),
                     args.ttl,
                     args.allow,

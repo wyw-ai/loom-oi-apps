@@ -14,7 +14,7 @@
 | `rerank` | `query:object, candidates:object[], request_id:id` | 只对给定候选排序，返回原候选标识、次序、可用分值与未处理项。 |
 | `get_operation` | `request_id:id` | 按原请求查状态、获准结果、实际模型和逐次用量，不重新推理。 |
 
-参数后带 `?` 表示可省。`ref`、`request_id`、异步结果和计费沿用[共同约定](../architecture/inference-and-media.md)。五项实际推理可选传 `model_ref`，只能从同一 Service 的可用目录收紧选择。通常绑定一个用途固定的成员即可省去选模。提供方在回执中区分请求的路线和实际执行模型。无权查看账户者只能看到获准的用量与核对引用。
+参数后带 `?` 表示可省。`ref`、`request_id`、异步结果和计费沿用[共同约定](../architecture/inference-and-media.md)。五项实际推理可选传 `model_ref`，只能从同一实例的可用目录收紧选择。通常绑定一个用途固定的成员即可省去选模。提供方在回执中区分请求的路线和实际执行模型。无权查看账户者只能看到获准的用量与核对引用。
 
 ## 如何选
 
@@ -27,7 +27,7 @@
 
 ## 直接看画面、听音轨
 
-1. **先看实际能力。** `list_models` 按成员和路线给出验证过的组合。分别列出文字、图像、音频、视频及能否同次联合输入，标明是否支持整段、抽帧、按需读取，以及时长、分辨率、数量和处理位置等限制。支持视频可能只支持无声画面。支持分别读音频和图像也未必能同步理解两者。调用前按本次材料和 Service 的用途约束再核对，不能从模型名称推断。
+1. **先看实际能力。** `list_models` 按成员和路线给出验证过的组合。分别列出文字、图像、音频、视频及能否同次联合输入，标明是否支持整段、抽帧、按需读取，以及时长、分辨率、数量和处理位置等限制。支持视频可能只支持无声画面。支持分别读音频和图像也未必能同步理解两者。调用前按本次材料和实例的用途约束再核对，不能从模型名称推断。
 2. **只给这次的问题和材料。** `evaluate_signal.evidence`、`extract_fields.sources`、`generate.inputs` 沿用已有引用，可直接包含[有界的原音视频](../architecture/inference-and-media.md#media-window)。可一次交付，或由适配器先给有限的轨道与时长信息，按模型请求在范围内补取指定时段、画面区域、采样密度或音轨。每次补取都由受信执行端核验并记录。只有本次输入的临时标识能解析，模型不能自行打开设备、调用任意 Action、读取其他轨道或取得永久地址。
 3. **限制一次请求内的读取。** 执行端约束累计读取量、次数、时限和费用。所有补读关联原 `request_id`。若需多次请求上游，每一次都按[实际尝试](../architecture/inference-and-media.md)核算。到限、撤权或过期后停止相应补读，不再向失权方交付材料。原生输入必需而路线不满足时如实返回缺口。只有用途允许替代时才可采用抽帧、文字等已授权材料，在结果中注明替代范围。
 4. **核对产出。** 目录分别声明每项能交付的文本、结构化结果、向量或排序。若 `generate` 路线支持生成媒体且获准，可在约定结构中返回有期限的产物引用，标明生成来源。能听不代表能出声，能生成声音不授予播放权限。描述、预测及动作建议均为结果，实际执行另行核权取证。
@@ -44,7 +44,7 @@
 
 ## 给规则授权
 
-`fast-judge` 可只发布 `evaluate_signal` 和受限的 `get_operation`。在 [Code Mode](https://github.com/wyw-ai/loom-oi/blob/main/docs/spec/reference/code-mode.md) 的程序修订中绑定本地名、Service 成员、来源、问题模板与输出范围。按[规则执行权限](https://github.com/wyw-ai/loom-oi/blob/main/docs/spec/reference/rule-engine.md)限制证据、调用次数与费用。下面是依赖调用示意，标识由宿主为本次判断分配。
+`fast-judge` 可只发布 `evaluate_signal` 和受限的 `get_operation`。在 [Code Mode](https://github.com/wyw-ai/loom-oi/blob/main/docs/spec/reference/code-mode.md) 的程序修订中绑定本地名、实例成员、来源、问题模板与输出范围。按[规则执行权限](https://github.com/wyw-ai/loom-oi/blob/main/docs/spec/reference/rule-engine.md)限制证据、调用次数与费用。下面是依赖调用示意，标识由宿主为本次判断分配。
 
 ```lua
 local r = tools.call("fast-judge.evaluate_signal", {
@@ -61,4 +61,4 @@ local r = tools.call("fast-judge.evaluate_signal", {
 
 服务可绑定限定用途的 Magpie lane 或兼容的本地模型，也可接专门的判别或向量执行器。由部署方声明协议、输入上限、受支持操作、实际可用的备选与数据去向。未支持的能力不发布。仅允许本地处理时，模型不可用就返回缺口。凭据仅在执行端保管。
 
-[magpie-use](https://github.com/wyw-ai/loom-magpie-use) 维护账户、路由、额度与管理授权。调用模型只需要消费权限。RA 的持续推理仍直连已配置的模型服务。One 可以安排预算、选择 Service 和事后复核。本包不提供供应商管理或 Agent 配置入口。
+[magpie-use](https://github.com/wyw-ai/loom-magpie-use) 维护账户、路由、额度与管理授权。调用模型只需要消费权限。RA 的持续推理仍直连已配置的模型服务。One 可以安排预算、选择实例和事后复核。本包不提供供应商管理或 Agent 配置入口。
