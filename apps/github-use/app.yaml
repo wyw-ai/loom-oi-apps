@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "app": {
+    "code": "github-use"
+  },
+  "metadata": {
+    "capabilities": ["github.repository.read", "github", "仓库查询", "版本查询"]
+  },
+  "runtime": {
+    "command": [
+      "python",
+      "-B",
+      "worker.py"
+    ]
+  },
+  "actions": {
+    "inspect": {
+      "description": "按 owner/repo 查看已授权 GitHub 仓库、可见性与默认分支。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$"
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "search": {
+      "description": "按关键词查找可见仓库，每页最多二十项。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "resolve": {
+      "description": "将分支、标签或 HEAD 解析为完整提交号。省略时取 HEAD。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$"
+          },
+          "ref": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]{1,160}$"
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "release": {
+      "description": "查询最新发布或指定标签的发布信息与资产名称，不下载文件。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}$"
+          },
+          "tag": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]{1,160}$"
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

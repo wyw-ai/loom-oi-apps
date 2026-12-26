@@ -1,0 +1,2 @@
+# Only needed by the standalone broker for GitHub App installation authentication.
+PyJWT[crypto]>=2.10,<3

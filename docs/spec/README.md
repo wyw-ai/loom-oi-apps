@@ -6,6 +6,7 @@
 
 | 手里有什么，要做什么 | 阅读入口 |
 | --- | --- |
+| 匿名读公开仓库，登录后读可见的私有仓库，为已绑定应用独立授权 | [账号与应用授权验收](goals/github-use.md) · [四项查询及受信服务](../../apps/github-use/README.md) · [首次注册](reference/github-registration.md) |
 | 事件或程序要判断、生成、提取、向量化或排序 | [model-use 的七项调用](reference/model-use.md) |
 | 在通话中听原声、结合画面理解现场，或检查原声不可用时的处理 | [连续感知与按需理解](architecture/inference-and-media.md#live-perception) · [联验](goals/inference-and-media.md#call) |
 | 让模型自己选看一段音视频，核实它拿到了哪几帧、哪条音轨 | [输入组合与按需读取](reference/model-use.md#native-input) · [范围与缺口](architecture/inference-and-media.md#media-window) · [盖桥时喊停](goals/inference-and-media.md#bridge) |
