@@ -4,6 +4,12 @@
 
 [目标与规范](docs/spec/README.md) · [独立推理、现场操作和媒体交付的联验](docs/spec/goals/inference-and-media.md) · [从第一次进游戏到复用感知和操作程序](docs/spec/goals/inference-and-media.md#wow)
 
+## 构建和交付
+
+本仓库的 [Registry 工作流](.github/workflows/registry.yml) 从触发提交读取运行文件，使用固定提交的公开 OI 打包工具，生成 Linux 和 Windows 的 amd64 包及摘要。新增应用或运行文件时同步维护[文件清单](scripts/registry/package.py)。构建无需访问私有仓库。
+
+接收端需明确允许本仓库 main 分支的原生工作流（`native_registry_workflow`），再配置仓库变量 `LOOM_SERVER_HOST`。未配置接收端或推送的提交消息含 `[artifacts-only]` 时，仅保留 GitHub 构建产物，不向站点交付。
+
 ## 应用边界
 
 | 目标路径 | 负责 | 单独验收 |

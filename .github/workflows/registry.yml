@@ -6,44 +6,71 @@ on:
     paths:
       - .github/workflows/registry*.yml
       - apps/**
-      - '!apps/**/tests/**'
-      - '!apps/**/*_test.go'
-      - internal/protocol/**
-      - go.mod
-      - go.sum
-      - scripts/workspace/bundle.yaml
       - scripts/registry/**
       - shared/**
-      - oiapp/**
-      - app/**
-      - one_evals/**
-      - cases/**
-      - scenarios/**
-      - app.yaml
-      - worker.py
-      - oiapp.py
-      - memory_use.py
-      - memorylib/**
-      - tools/**
-      - core/**
       - LICENSE
       - THIRD_PARTY_NOTICES.md
   workflow_dispatch:
 
 permissions: {}
 
+env:
+  OI_TOOLS_REF: ab7dec672d1850db9b18aa69fdae5d7ea3f251d4
+
 jobs:
-  registry:
-    if: github.repository_owner == 'wyw-ai' && github.ref == 'refs/heads/main'
-    strategy:
-      fail-fast: false
-      matrix:
-        # Keep each native Browser package independent of the cross-build.
-        target: ${{ fromJSON(github.repository == 'wyw-ai/loom-oi' && '["packages","linux","windows"]' || '["packages"]') }}
-    # The called workflow narrows this permission to its upload job.
+  build:
+    if: github.repository == 'wyw-ai/loom-oi-apps' && github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: wyw-ai/loom-oi
+          ref: ${{ env.OI_TOOLS_REF }}
+          path: oi-tools
+          sparse-checkout: ci
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install PyYAML==6.0.3
+      - run: python -B -m unittest discover -s apps/github-use -p 'test_*.py'
+      - name: Build Linux and Windows releases from this commit
+        env:
+          PYTHONPATH: ${{ github.workspace }}/oi-tools
+        run: python -B scripts/registry/package.py --out releases --commit "$GITHUB_SHA" --run "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: registry-packages-${{ github.run_id }}
+          path: releases/
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+
+  deliver:
+    needs: build
+    if: vars.LOOM_SERVER_HOST != '' && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[artifacts-only]'))
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
-    uses: wyw-ai/loom-devops-use/.github/workflows/registry-build.yml@main
-    with:
-      target: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: wyw-ai/loom-oi
+          ref: ${{ env.OI_TOOLS_REF }}
+          sparse-checkout: ci
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: registry-packages-${{ github.run_id }}
+          path: releases
+      - name: Verify and deliver
+        env:
+          LOOM_SERVER_HOST: ${{ vars.LOOM_SERVER_HOST }}
+        run: python3 -B -m ci.send --registry releases
