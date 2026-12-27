@@ -1,0 +1,15 @@
+{
+  "name": "public-edge-adapter",
+  "user": "edge-use",
+  "adapter": {
+    "driver": "caddy",
+    "file": "/etc/caddy/Caddyfile",
+    "handlers": [
+      {
+        "matcher": "approved",
+        "host": "*.example.org",
+        "upstreams": ["10.0.0.2:8080"]
+      }
+    ]
+  }
+}

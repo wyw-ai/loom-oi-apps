@@ -1,0 +1,9 @@
+{
+  "name": "private-edge-adapter",
+  "user": "edge-use",
+  "adapter": {
+    "driver": "nginx",
+    "file": "/srv/gateway/nginx.conf",
+    "hosts": ["app.example.org"]
+  }
+}
