@@ -138,6 +138,9 @@ class BuildTest(unittest.TestCase):
 
     def test_fetch_updates_only_approved_branches_and_rechecks_tip(self):
         remote = self.add_remote()
+        # Some Git versions create this alias on the initial fetch. Make the
+        # fixture deterministic and check that the alias stays symbolic.
+        self.git("remote", "set-head", "origin", "main")
         self.git("-C", remote, "commit", "--allow-empty", "-m", "next version")
         latest = self.git("-C", remote, "rev-parse", "HEAD")
         self.git("-C", remote, "branch", "private")
@@ -147,8 +150,9 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(self.wait()["state"], "succeeded")
         self.assertEqual(self.git("rev-parse", "origin/main"), latest)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.args["commit"])
-        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", "refs/remotes/", "refs/tags/"),
-                         "refs/remotes/origin/main")
+        refs = self.git("for-each-ref", "--format=%(refname):%(symref)", "refs/remotes/", "refs/tags/")
+        self.assertEqual(refs.splitlines(), ["refs/remotes/origin/HEAD:refs/remotes/origin/main",
+                                            "refs/remotes/origin/main:"])
         self.submit(job_id="old")
         self.assertEqual(self.wait("old")["error"], "COMMIT_DENIED")
 
