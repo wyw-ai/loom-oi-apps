@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,19 @@ class BuildTest(unittest.TestCase):
         args = dict(self.args, **kwargs)
         self.assertEqual(self.call("build", args)["state"], "queued")
 
+    def restart(self):
+        self.builder.close()
+        self.builder = Builder(self.config)
+
+    def add_remote(self):
+        upstream = self.repo.parent / "upstream"
+        self.git("clone", "--no-hardlinks", ".", str(upstream))
+        self.git("remote", "add", "origin", str(upstream))
+        self.git("fetch", "origin")
+        self.recipe.update(refs=["refs/remotes/origin/main"], fetch={"remote": "origin"})
+        self.restart()
+        return str(upstream)
+
     def wait(self, job_id="build-1", started=False):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -90,8 +104,7 @@ class BuildTest(unittest.TestCase):
         self.assertIn("done", self.call("logs")["text"])
         self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
         self.assertIn("dirty checkout", (self.repo / "build.py").read_text())
-        self.builder.close()
-        self.builder = Builder(self.config)
+        self.restart()
         self.assertEqual(self.call("build", self.args), result)
         self.assertEqual(self.call("cancel"), result)
         chunks = [self.call("read_artifact", name="file.bin", offset=pos)["data"]
@@ -123,10 +136,67 @@ class BuildTest(unittest.TestCase):
         self.submit("slow")
         self.assertEqual(self.wait()["error"], "BUILD_TIMEOUT")
 
+    def test_fetch_updates_only_approved_branches_and_rechecks_tip(self):
+        remote = self.add_remote()
+        self.git("-C", remote, "commit", "--allow-empty", "-m", "next version")
+        latest = self.git("-C", remote, "rev-parse", "HEAD")
+        self.git("-C", remote, "branch", "private")
+        self.git("-C", remote, "tag", "unrelated")
+        self.assertEqual(self.git("rev-parse", "origin/main"), self.args["commit"])
+        self.submit(commit=latest)
+        self.assertEqual(self.wait()["state"], "succeeded")
+        self.assertEqual(self.git("rev-parse", "origin/main"), latest)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.args["commit"])
+        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", "refs/remotes/", "refs/tags/"),
+                         "refs/remotes/origin/main")
+        self.submit(job_id="old")
+        self.assertEqual(self.wait("old")["error"], "COMMIT_DENIED")
+
+    def test_fetch_failure_never_uses_cached_tip_or_replays_after_restart(self):
+        self.add_remote()
+        self.submit()
+        done = self.wait()
+        self.assertEqual(done["state"], "succeeded")
+        self.git("remote", "set-url", "origin", str(self.repo.parent / "unreachable"))
+        self.restart()
+        self.assertEqual(self.call("build", self.args), done)
+        self.submit(job_id="lost")
+        self.assertEqual(self.wait("lost")["error"], "FETCH_FAILED")
+        self.assertEqual(self.call("logs", dict(job_id="lost")), dict(text=""))
+        self.git("remote", "remove", "origin")
+        self.submit(job_id="removed")
+        self.assertEqual(self.wait("removed")["error"], "FETCH_REMOTE_MISSING")
+
+    def test_fetch_timeout_is_bounded(self):
+        self.add_remote()
+        with socket.socket() as stalled:
+            stalled.bind(("127.0.0.1", 0))
+            stalled.listen()
+            self.git("remote", "set-url", "origin", f"git://127.0.0.1:{stalled.getsockname()[1]}/repo")
+            self.recipe["fetch"]["timeout_seconds"] = 1
+            self.restart()
+            self.submit()
+            self.assertEqual(self.wait()["error"], "FETCH_TIMEOUT")
+
+    def test_rejects_nonlocal_fetch_settings_and_symbolic_destinations(self):
+        self.add_remote()
+        for change in [dict(fetch={"remote": remote}) for remote in (
+                "", "../nearby", "file:///repo", "user@site:test", "--all", "no-such-remote")] + [
+                    dict(fetch={"remote": "origin", "timeout_seconds": 301}),
+                    dict(fetch={"remote": "origin", "url": "https://example.invalid"}),
+                    dict(refs=["refs/heads/main"]), dict(refs=["refs/remotes/other/main"]),
+                    dict(refs=["refs/remotes/origin/HEAD"])]:
+            with self.subTest(change=change), self.assertRaises(Rejected):
+                Builder(dict(self.config, recipes={"demo": dict(self.recipe, **change)}))
+        self.git("symbolic-ref", "refs/remotes/origin/main", "refs/heads/main")
+        self.submit()
+        self.assertEqual(self.wait()["error"], "FETCH_REF_INVALID")
+
     def test_rejects_unapproved_commits_and_supplied_commands(self):
         for args in [dict(repository="unrelated/demo"), dict(command=["anything"]),
                      dict(recipe="missing"), dict(job_id="../demo"), dict(commit="refs/heads/main"),
-                     dict(commit="-a" * 20), dict(env={})]:
+                     dict(commit="-a" * 20), dict(env={}), dict(fetch={"remote": "origin"}),
+                     dict(remote="origin"), dict(url="file:///outside")]:
             with self.subTest(args=args), self.assertRaises(Rejected):
                 self.call("build", dict(self.args, **args))
         # A valid SHA from an older commit on the approved branch is still denied.
@@ -138,6 +208,7 @@ class BuildTest(unittest.TestCase):
     def test_results_scoped_to_authenticated_ois_caller(self):
         self.submit()
         self.assertEqual(self.wait()["state"], "succeeded")
+        self.restart()
         for context in [None, {}, dict(CALLER, access_identity="anonymous:inst-test"),
                         dict(CALLER, access_identity="connection:other:anonymous:inst-test"),
                         dict(CALLER, access_identity="consumer:inst-test:other"),
@@ -145,6 +216,15 @@ class BuildTest(unittest.TestCase):
             for action in ("status", "logs", "cancel", "read_artifact"):
                 with self.subTest(action=action, context=context), self.assertRaises(Rejected):
                     self.builder.invoke(action, dict(job_id="build-1"), context)
+        other = dict(CALLER, ois_instance_id="ois_b")
+        args = dict(self.args, commit="e" * 40)
+        self.assertEqual(self.builder.invoke("build", args, other)["state"], "queued")
+        deadline = time.monotonic() + 10
+        while self.call("capabilities", {})["busy"] and time.monotonic() < deadline:
+            time.sleep(.05)
+        self.restart()
+        self.assertEqual(self.builder.invoke("status", dict(job_id="build-1"), other)["error"], "COMMIT_DENIED")
+        self.assertEqual(self.call("status")["state"], "succeeded")
 
     def test_failures_do_not_publish_artifacts(self):
         for mode, code in (("modified", "SOURCE_CHANGED"), ("missing", "INVALID_OUTPUT"),

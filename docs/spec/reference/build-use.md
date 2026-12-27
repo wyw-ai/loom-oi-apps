@@ -4,7 +4,7 @@
 
 ## 发现与权限
 
-调用方固定 OIS 部署身份，读取 `GET /api/v1/consumer/instances`。选择已就绪、来源符合预期的 `build-use` 实例。清单声明 `loom.build.v1`。通常以 `build-use` 同名运行，调用时在 `POST /api/v1/exec` 传目录给出的 `instance_ref`、`action`、`expected_source` 与 `arguments`，记录所选实例和修订。需要继续原任务时，沿用原来源。目录缺失、离线或来源变化均不能据此认定任务失败。
+调用方固定 OIS 部署身份，读取 `GET /api/v1/consumer/instances`。选择已就绪、来源符合预期的 `build-use` 实例。清单声明 `loom.build.v1`。通常以 `build-use` 同名运行，调用时在 `POST /api/v1/exec` 传目录给出的 `instance_ref`、`action`、`expected_source` 与 `arguments`，记录所选实例和目录提供的修订（如有）。需要继续原任务时，沿用原来源。目录缺失、离线或来源变化均不能据此认定任务失败。
 
 工作进程要求 OIC 传入已固定的 `ois_instance_id`、`instance_ref` 和非匿名 `access_identity`。三者共同限定任务号、重试、日志和文件的可见范围。授权由 OIS 控制。对有 `build` 权限的身份开放该实例的全部配方，权限范围不同的仓库应分实例部署。
 
@@ -18,6 +18,12 @@
 | `cancel` | 传 `job_id`，请求停止后返回当前回执。轮询 `status` 至终态。取消单次 OI 调用不会停止已接受的任务 |
 | `logs` | 传 `job_id`，返回 `text`。取标准输出和错误合并后的末尾 64 KiB，按 UTF-8 解码。命令未启动时为空 |
 | `read_artifact` | 传 `job_id`、`name` 和可选的 `offset`、`limit`。偏移从 0 起，以字节计。每次读取 1 至 196608 字节，默认 196608。`data` 是 Base64，偏移等于总长度时为空 |
+
+## 同步与授权
+
+构建节点先按配方核对仓库。仅当本机配置了 `fetch` 时，才会在新任务中从已绑定远端同步配方指定的跟踪分支，随后核对指定的 SHA 是否为授权引用当前指向的提交。消费端参数不能改变同步行为。重试已受理的任务不会重新同步源码。
+
+绑定失效、跟踪引用为符号引用、传输失败和传输超时分别报告 `FETCH_REMOTE_MISSING`、`FETCH_REF_INVALID`、`FETCH_FAILED` 和 `FETCH_TIMEOUT`。失败时跳过构建，不把 Git 远端诊断写入可读取的日志。
 
 ## 回执与重试
 

@@ -33,7 +33,7 @@ def require(ok, code="INVALID_INPUT"):
 
 def validate_recipe(recipe):
     require(isinstance(recipe, dict) and set(recipe) <= {
-        "repository", "checkout", "refs", "command", "outputs", "env", "timeout_seconds"})
+        "repository", "checkout", "refs", "command", "outputs", "env", "timeout_seconds", "fetch"})
     require(isinstance(recipe["repository"], str) and 0 < len(recipe["repository"]) <= 256)
     require(Path(recipe["checkout"]).is_absolute() and Path(recipe["checkout"]).is_dir())
     for key in ("refs", "command", "outputs"):
@@ -41,6 +41,16 @@ def validate_recipe(recipe):
                 all(isinstance(v, str) and v and "\0" not in v for v in recipe[key]))
     require(all(ref.startswith("refs/") and subprocess.run(
         ["git", "check-ref-format", ref], capture_output=True).returncode == 0 for ref in recipe["refs"]))
+    if "fetch" in recipe:
+        fetch = recipe["fetch"]
+        require(isinstance(fetch, dict) and set(fetch) <= {"remote", "timeout_seconds"})
+        remote = fetch.get("remote")
+        require(isinstance(remote, str) and IDENTIFIER.fullmatch(remote))
+        timeout = fetch.get("timeout_seconds", 90)
+        require(type(timeout) is int and 1 <= timeout <= 300)
+        prefix = f"refs/remotes/{remote}/"
+        require(all(ref.startswith(prefix) and ref != prefix + "HEAD" for ref in recipe["refs"]))
+        check_remote(recipe["checkout"], remote)
     require(len(recipe["outputs"]) <= 64)
     names = set()
     for output in recipe["outputs"]:
@@ -108,17 +118,53 @@ def stop_tree(process):
         process.kill()
 
 
-def execute(recipe, tree, log, cancelled):
-    with log.open("wb") as output, subprocess.Popen(
-            recipe["command"], cwd=tree, env={**os.environ, **recipe.get("env", {})},
+def run_command(command, cwd, env, output, cancelled, timeout, timeout_code):
+    with subprocess.Popen(
+            command, cwd=cwd, env={**os.environ, **env},
             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             start_new_session=os.name != "nt") as process:
-        end = time.monotonic() + recipe.get("timeout_seconds", 3600)
+        end = time.monotonic() + timeout
         while process.poll() is None:
             if cancelled.wait(.1) or time.monotonic() >= end:
                 stop_tree(process)
-                raise Rejected("BUILD_TIMEOUT")
-        require(process.returncode == 0, f"COMMAND_EXIT_{process.returncode}")
+                raise Rejected(timeout_code)
+        return process.returncode
+
+
+def check_remote(checkout, remote):
+    # A missing remote would otherwise be interpreted by Git as a filesystem path.
+    url = git(checkout, "config", "--local", "--get-all", f"remote.{remote}.url")
+    require(url.returncode == 0 and url.stdout.strip()
+            and git(checkout, "remote", "get-url", "--", remote).returncode == 0, "FETCH_REMOTE_MISSING")
+
+
+def refresh(recipe, cancelled):
+    checkout, fetch = recipe["checkout"], recipe["fetch"]
+    remote = fetch["remote"]
+    check_remote(checkout, remote)
+    specs = []
+    for ref in recipe["refs"]:
+        # Updating a symbolic tracking ref could mutate a different branch.
+        require(git(checkout, "symbolic-ref", "-q", ref).returncode == 1, "FETCH_REF_INVALID")
+        branch = ref.removeprefix(f"refs/remotes/{remote}/")
+        specs.append(f"+refs/heads/{branch}:{ref}")
+    # Explicit refspecs and an empty refmap override remote.*.fetch. Never expose
+    # transport diagnostics (which may include private URLs) as build logs.
+    command = ["git", "--no-replace-objects", "fetch", "--atomic", "--no-tags", "--no-prune",
+               "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=",
+               "--no-auto-maintenance", "--", remote, *specs]
+    env = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    require(not cancelled.is_set(), "CANCELLED")
+    code = run_command(command, checkout, env, subprocess.DEVNULL, cancelled,
+                       fetch.get("timeout_seconds", 90), "FETCH_TIMEOUT")
+    require(code == 0, "FETCH_FAILED")
+
+
+def execute(recipe, tree, log, cancelled):
+    with log.open("wb") as output:
+        code = run_command(recipe["command"], tree, recipe.get("env", {}), output, cancelled,
+                           recipe.get("timeout_seconds", 3600), "BUILD_TIMEOUT")
+        require(code == 0, f"COMMAND_EXIT_{code}")
 
 
 def copy_outputs(recipe, tree, folder, cancelled):
@@ -156,6 +202,7 @@ class Builder:
         self.guard = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=self.capacity)
         self.active = {}
+        self.source_locks = {Path(r["checkout"]).resolve(): threading.Lock() for r in self.recipes.values()}
 
     def close(self):
         with self.guard:
@@ -238,8 +285,12 @@ class Builder:
                 job.update(state="running")
                 save(folder, job)
             commit = job["commit"]
-            require(any(git(checkout, "rev-parse", "--verify", ref + "^{commit}").stdout.strip()
-                        == commit.encode() for ref in recipe["refs"]), "COMMIT_DENIED")
+            with self.source_locks[Path(checkout).resolve()]:
+                require(not cancelled.is_set(), "CANCELLED")
+                if "fetch" in recipe:
+                    refresh(recipe, cancelled)
+                require(any(git(checkout, "rev-parse", "--verify", ref + "^{commit}").stdout.strip()
+                            == commit.encode() for ref in recipe["refs"]), "COMMIT_DENIED")
             require(not cancelled.is_set(), "CANCELLED")
             require(git(checkout, "worktree", "add", "--detach", tree, commit).returncode == 0,
                     "CHECKOUT_FAILED")

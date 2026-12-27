@@ -6,7 +6,7 @@
 
 ## 配置一个节点
 
-在可信构建账户下准备本地 Git 仓库，限制可以更新受信任分支或标签的人员。仓库同步和工具链安装由操作者管理。每次构建只接受指定本地引用当前指向的完整提交。节点不会把请求里的字符串拼成命令或从调用方提供的网址克隆仓库。
+在可信构建账户下准备本地 Git 仓库，限制可以更新受信任分支或标签的人员。操作者维护工具链、远端绑定和同步范围。每次构建只接受指定引用当前指向的完整提交。调用方无法传入命令、网址或 Git 参数。
 
 以下是 OIC 配置片段。示例仓库的 `scripts/build-windows.ps1` 须自行执行固定构建步骤，生成列出的新文件。按本机路径、实际仓库和已核对的 OIS 身份调整。
 
@@ -24,7 +24,8 @@ app_config:
       desktop-win:
         repository: team/desktop
         checkout: C:/build/repos/desktop
-        refs: [refs/remotes/origin/main, refs/tags/v1.0.0]
+        refs: [refs/remotes/origin/main]
+        fetch: {remote: origin, timeout_seconds: 90}
         command: [powershell.exe, -NoProfile, -File, scripts/build-windows.ps1]
         env:
           CARGO_TARGET_DIR: C:/build/cache/desktop
@@ -36,6 +37,14 @@ app_config:
 * `command` 为固定参数数组，`env` 可省略。命令在新建的分离 HEAD 工作树根目录运行。超时按秒，默认一小时，最长一天。启动前后检查 HEAD 和受跟踪文件，允许行尾回车差异。
 * `outputs` 列出 1 至 64 个相对路径，文件须新生成、非空、非软链接且仅一个硬链接。各文件名忽略大小写也要唯一，字符规则同任务号。输出不支持通配符。
 * 构建脚本及其依赖会以构建账户权限运行。Git 工作树只隔离检出文件。请使用受限账户、独立缓存和私有状态目录，仅接纳可信代码。避免在脚本、依赖输出和配置中写入密钥。日志会交给获准的调用方。
+
+## 同步来源
+
+省略 `fetch` 时只核对本地引用，可使用 `refs/heads/main` 或 `refs/tags/v1.0.0`。已有离线配方无需更改。构建命令本身所需的依赖缓存由操作者准备。
+
+启用 `fetch` 前，用构建账户检查本地仓库的远端配置和非交互读取权限。`remote` 必须是已绑定的名称，例如 `origin`。每项 `refs` 必须是该远端的具体跟踪分支，如 `refs/remotes/origin/release/stable`。不支持通配符、符号引用及 `HEAD`。新任务先原子更新所列分支，不改本地工作分支，不顺带拉取其他分支、标签或子模块。任一分支获取失败就停止本次构建。若分支已前移，旧的提交也会被拒绝。
+
+`fetch.timeout_seconds` 限定 Git 拉取时间，默认 90 秒，可设为 1 至 300 秒。网络或认证失败时，先在构建账户下检查远端和凭据。修复后用新任务号重试。原任务号用于查回失败回执。
 
 ## 安装和授权
 
