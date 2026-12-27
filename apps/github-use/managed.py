@@ -155,6 +155,7 @@ class ManagedApp(WebApp):
             require(access, "ACCESS_DENIED")
             return dict(details, allowed=False, reason="disconnected")
         details["installation_id"] = binding["installation_id"]
+        details["scope"] = row["scope"]
         try:
             reason = self.check(repo, binding, action)
         except Failure as exc:

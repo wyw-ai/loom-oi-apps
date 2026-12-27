@@ -458,7 +458,8 @@ class SiteTest(unittest.TestCase):
                                                      installation_id=81, connected=True, scope="legacy"))
         with self.assertRaisesRegex(gh.Failure, "LOGIN_EXPIRED"):
             self.admin("finish", session=SESSION, state=query(pending)["state"], code=CODE)
-        self.assertEqual(self.read("app_access", "Alice/New")["reason"], "scope")
+        denied = self.read("app_access", "Alice/New")
+        self.assertEqual((denied["reason"], denied["scope"]), ("scope", "legacy"))
         self.network.assert_not_called()
         self.connect("Team", 2, False)
         item = dict(id=81, account=dict(type="User", login="Alice", id=9), app_id=APP["id"], app_slug=APP["slug"],
