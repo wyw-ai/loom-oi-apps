@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "app": {
+    "code": "edge-use"
+  },
+  "runtime": {
+    "command": [
+      "python3",
+      "-B",
+      "worker.py"
+    ]
+  },
+  "actions": {
+    "inspect": {
+      "description": "查看本机网关、当前管理范围、配置归属和修订历史。首次接入只读。确认现场状态与受保护的资源后再决定是否委托。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "listener",
+              "route",
+              "upstream",
+              "endpoint",
+              "link",
+              "certificate",
+              "policy"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "options": {
+      "description": "按意图查看允许接管或维护的候选。默认仅列出可接管的现有资源。不要猜测资源 ID。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "listener",
+              "route",
+              "upstream",
+              "endpoint",
+              "link",
+              "certificate",
+              "policy"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "adopt",
+              "release",
+              "upsert",
+              "delete"
+            ],
+            "description": "adopt 接管已授权资源，release 保留配置并交还管理权，upsert 新增或完整替换受管配置，delete 删除自己的配置。"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "preview": {
+      "description": "预览同一意图下的一组明确资源。归属来自本地授权。adopt 和 release 只改变归属，不重载网关。修改配置先核对差异。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "intent": {
+            "type": "string",
+            "enum": [
+              "adopt",
+              "release",
+              "upsert",
+              "delete"
+            ],
+            "description": "adopt 接管已授权资源，release 保留配置并交还管理权，upsert 新增或完整替换受管配置，delete 删除自己的配置。"
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "listener",
+                    "route",
+                    "upstream",
+                    "endpoint",
+                    "link",
+                    "certificate",
+                    "policy"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "spec": {
+                  "type": "object",
+                  "description": "仅 upsert 填写完整公开配置，不传凭据、命令或文件路径。"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "intent",
+          "resources"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "apply": {
+      "description": "只提交获确认的网关计划。重复提交同一计划返回原操作。现场变化后必须重新预览。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "plan_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "confirm": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "plan_ref",
+          "confirm"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_operation": {
+      "description": "按本机网关返回的 operation_id 查执行状态。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "operation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rollback": {
+      "description": "指定历史修订号，仅预览撤销本管理方在该修订之后的改动。确认后使用 apply，保留其他管理方的资源。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "traffic": {
+      "description": "读取网关提供的脱敏流量和连接信息，不下发配置。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "diagnose": {
+      "description": "检查网关配置和运行情况。独立账本模式不提供流量或可达性证明。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  }
+}

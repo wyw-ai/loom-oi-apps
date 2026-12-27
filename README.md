@@ -1,6 +1,6 @@
 # Loom OI Apps
 
-公开、可复用的 OIApp 集合。当前已提供 [media-use 本地处理包](apps/media-use/README.md) 和 [model-use 推理包](apps/model-use/README.md)，其余目录为目标布局。一个仓库可以独立构建、测试和发布多个包。用户按需安装应用，无须检出整个集合。
+公开、可复用的 OIApp 集合。当前已提供 [media-use 本地处理包](apps/media-use/README.md)、[model-use 推理包](apps/model-use/README.md) 和 [edge-use 网关管理包](apps/edge-use/README.md)，其余目录为目标布局。一个仓库可以独立构建、测试和发布多个包。用户按需安装应用，无须检出整个集合。
 
 [目标与规范](docs/spec/README.md) · [独立推理、现场操作和媒体交付的联验](docs/spec/goals/inference-and-media.md) · [从第一次进游戏到复用感知和操作程序](docs/spec/goals/inference-and-media.md#wow)
 
@@ -11,6 +11,7 @@
 | `apps/browser/` | 浏览器会话、页面操作与平台运行包 | 在只有 OIC 的设备装包，获准后打开测试页 |
 | `apps/computer-use/` | 真实主机和虚拟桌面的[窗口、输入与接管](docs/spec/reference/computer-use.md) | [只给窗口和键鼠，一起盖桥并随时停手](docs/spec/goals/inference-and-media.md#bridge-control)。逐平台验收 |
 | ↳ `device-media` 实例 | 复用同一驱动，单独授权采集、片段与播放 | [绑定独立音轨，核实实际播出与停声](docs/spec/reference/device-media.md) |
+| `apps/edge-use/` | 管理公网和环境网关，按资源归属接管、变更和回滚 | [保留现有业务流量，独立运行或联动编排器](docs/spec/goals/edge-use.md) |
 | `apps/model-use/` | 按用途对材料执行一次推理、提取、向量化或重排 | [未部署 One 和 RA 时仍能作有依据的判断](docs/spec/reference/model-use.md) |
 | `apps/media-use/` | 对已有图片、声音、录像和作品加工、取证并准备播放 | [从片段追到原轨道和时刻，撤权后禁用](docs/spec/reference/media-use.md) |
 | `apps/sandbox-admin/` | 隔离环境模板、实例、设备与卷绑定、快照、恢复和回收 | [两张桌面和一个共享环境](docs/spec/architecture/sandbox.md) |

@@ -6,6 +6,7 @@
 
 | 手里有什么，要做什么 | 阅读入口 |
 | --- | --- |
+| 接管已有网关，独立运行或只委托部分规则给编排器 | [目标与验收](goals/edge-use.md) · [归属与八个动作](reference/edge-use.md) |
 | 事件或程序要判断、生成、提取、向量化或排序 | [model-use 的七项调用](reference/model-use.md) |
 | 在通话中听原声、结合画面理解现场，或检查原声不可用时的处理 | [连续感知与按需理解](architecture/inference-and-media.md#live-perception) · [联验](goals/inference-and-media.md#call) |
 | 让模型自己选看一段音视频，核实它拿到了哪几帧、哪条音轨 | [输入组合与按需读取](reference/model-use.md#native-input) · [范围与缺口](architecture/inference-and-media.md#media-window) · [盖桥时喊停](goals/inference-and-media.md#bridge) |
