@@ -52,7 +52,9 @@ def _start(root, redirect, data):
     ticket = dict(session=data["session"], organization=org, callback=redirect, expires=time.time() + TTL)
     save(root / f"manifest-{digest(state)}.json", ticket)
     prefix = f"/organizations/{org}" if org else ""
-    manifest = dict(name="Loom DevOps " + secrets.token_hex(4), url=redirect.removesuffix("/github/callback"),
+    origin = redirect.removesuffix("/github/callback")
+    manifest = dict(name="Loom DevOps " + secrets.token_hex(4), url=origin,
+                    hook_attributes=dict(url=origin + "/github/webhook", active=False),
                     public=False, default_permissions={"contents": "read"}, default_events=[],
                     request_oauth_on_install=False, redirect_url=redirect,
                     setup_url=redirect, callback_urls=[redirect])
@@ -67,12 +69,18 @@ def _convert(ticket, code):
             and (not org or owner["login"].lower() == org.lower()), "ACCESS_DENIED")
     require(app["permissions"] in ({"contents": "read"}, {"metadata": "read", "contents": "read"})
             and not app.get("events") and app.get("public", False) is False, "ACCESS_DENIED")
-    require(matches(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,99}", app["slug"])
+    slug = app.get("slug")
+    if slug is None:
+        # Use only the canonical GitHub app URL, never a guessed slug from a display name.
+        url = app.get("html_url")
+        require(isinstance(url, str) and url.startswith("https://github.com/apps/"), "UNAVAILABLE")
+        slug = url.removeprefix("https://github.com/apps/")
+    require(matches(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,99}", slug)
             and matches(r"[a-zA-Z0-9_.-]{1,128}", app["client_id"])
             and matches(KEY, app["client_secret"])
             and app["pem"].startswith(("-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----")),
             "UNAVAILABLE")
-    registration = dict(app_id=number(app["id"]), slug=app["slug"], client_id=app["client_id"],
+    registration = dict(app_id=number(app["id"]), slug=slug, client_id=app["client_id"],
                         owner_id=number(owner["id"]), callback=ticket["callback"])
     return registration, app["pem"], app["client_secret"]
 
@@ -149,6 +157,8 @@ def setup(out, origin, *, port=8765, admins=None, readers=None, manager_dir=None
             and len(set(admins + readers)) == len(admins + readers))
     origin = _origin(origin)
     base_url = _origin(base_url or f"http://127.0.0.1:{port}")
+    # The Manager only sends machine keys over plain HTTP to numeric loopback addresses.
+    require(urlsplit(base_url).scheme == "https" or urlsplit(base_url).hostname in ("127.0.0.1", "::1"))
     mount = out / "manager"
     if manager_dir:
         mount = PurePosixPath(manager_dir) if manager_dir.startswith("/") else Path(manager_dir)

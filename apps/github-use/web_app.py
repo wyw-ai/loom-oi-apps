@@ -29,7 +29,7 @@ def callback(web):
     url = urlsplit(origin)
     require(matches(r"[A-Za-z0-9.-]+|::1", url.hostname) and "@" not in url.netloc
             and (url.port is None or 0 < url.port <= 65535)
-            and (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("127.0.0.1", "::1")))
+            and (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("127.0.0.1", "::1", "localhost")))
             and origin == f"{url.scheme}://{url.netloc}", "ACCESS_DENIED")
     return origin + "/github/callback"
 

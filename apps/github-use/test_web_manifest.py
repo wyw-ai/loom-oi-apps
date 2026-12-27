@@ -49,6 +49,7 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(url.netloc, "github.com")
         self.assertEqual(url.path, (f"/organizations/{org}" if org else "") + "/settings/apps/new")
         self.assertEqual(result["manifest"]["default_permissions"], {"contents": "read"})
+        self.assertEqual(result["manifest"]["hook_attributes"], dict(url=ORIGIN + "/github/webhook", active=False))
         self.assertFalse(result["manifest"]["public"])
         self.assertFalse(result["manifest"]["request_oauth_on_install"])
         self.assertEqual(result["manifest"]["redirect_url"], CALLBACK)
@@ -124,7 +125,9 @@ class ManifestTest(unittest.TestCase):
         self.exchange.assert_not_called()
         for app in [dict(APP, owner=dict(OWNER, login="other")), dict(APP, permissions={"contents": "write"}),
                     dict(APP, permissions=dict(contents="read", actions="read")), dict(APP, public=True),
-                    dict(APP, slug="bad/slug"), dict(APP, owner=dict(OWNER, id=-1))]:
+                    dict(APP, slug="bad/slug"), dict(APP, owner=dict(OWNER, id=-1)),
+                    dict(APP, slug=None, html_url="https://example.org/apps/bad"),
+                    dict(APP, slug=None, html_url="https://github.com/apps/bad?path=1")]:
             ticket = self.start()
             self.exchange.return_value = app
             count = self.exchange.call_count
@@ -160,6 +163,9 @@ class ManifestTest(unittest.TestCase):
     def test_invalid_origin_or_organization(self):
         self.assertEqual(wm._origin("https://DEVOPS.example.org:443/"), ORIGIN)
         self.assertEqual(wm._origin("http://[::1]:8765"), "http://[::1]:8765")
+        self.assertEqual(wm._origin("http://localhost:8765"), "http://localhost:8765")
+        with self.assertRaises(gh.Failure):
+            wm.setup(self.tmp / "untrusted", ORIGIN, base_url="http://localhost:8765")
         for origin in ("http://devops.example.org", "https://host/foreign", "https://name@host",
                        "https://devops.example.org?q=1", "https://host#x", "https://@host", "https://host:0"):
             with self.assertRaises((ValueError, gh.Failure)):

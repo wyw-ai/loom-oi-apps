@@ -179,10 +179,13 @@ def gh(path, download=False):
 
 def app_jwt(config):
     """Sign locally. The private key never leaves the administrator's host."""
-    import jwt  # Optional PyJWT[crypto] dependency, only for installation principals.
     now = int(time.time())
-    return jwt.encode({"iat": now - 60, "exp": now + 480, "iss": str(config["app_id"])},
-                        Path(config["private_key_file"]).read_bytes(), algorithm="RS256")
+    claims = {"iat": now - 60, "exp": now + 480, "iss": str(config["app_id"])}
+    key = Path(config["private_key_file"])
+    if "sign_jwt" in config:
+        return config["sign_jwt"](claims, key)
+    import jwt  # Optional PyJWT[crypto] dependency for standalone installation principals.
+    return jwt.encode(claims, key.read_bytes(), algorithm="RS256")
 
 
 def installation_token(config, installation_id, repo, action, *, repo_id=None):
