@@ -1,0 +1,9 @@
+version: 2
+project: github-broker
+units:
+  broker:
+    native: {file: apps/github-use/broker.py}
+provides:
+  broker: {unit: broker, capabilities: [github-broker]}
+inputs: [broker_policy, private_state]
+maintenance: {on_failure: rollback}

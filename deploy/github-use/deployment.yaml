@@ -1,0 +1,11 @@
+version: 2
+project: github-use
+units:
+  app:
+    oiapp: {file: apps/github-use/app.yaml}
+    bindings: {directory: directory, host: client}
+dependencies:
+  directory: {kind: deployment, capabilities: [ois], share: loom.oi/server}
+  client: {kind: deployment, project: oic, capabilities: [oic]}
+inputs: [github_read_policy]
+maintenance: {on_failure: rollback}

@@ -1,5 +1,7 @@
 # Loom OI Apps 规范
 
+[应用部署与共享依赖](reference/application-deployment.md)
+
 [集合与发布边界](../../README.md) · [场景验收与交付目标](goals/inference-and-media.md) · [沙箱与共享桌面](architecture/sandbox.md)
 
 以下是目标契约，包、权限和真机路径需要分别实现及验证。按手里的材料选入口。

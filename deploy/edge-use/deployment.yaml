@@ -1,0 +1,11 @@
+version: 2
+project: edge-use
+units:
+  app:
+    oiapp: {file: apps/edge-use/app.yaml}
+    bindings: {directory: directory, host: client}
+dependencies:
+  directory: {kind: deployment, capabilities: [ois], share: loom.oi/server}
+  client: {kind: deployment, project: oic, capabilities: [oic]}
+inputs: [gateway_config, gateway_state, gateway_grant]
+maintenance: {on_failure: rollback}
