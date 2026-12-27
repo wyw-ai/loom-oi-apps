@@ -12,6 +12,7 @@ import sqlite3
 from array import array
 import math
 from PIL import Image, PngImagePlugin
+from jsonschema.exceptions import ValidationError
 
 from worker import ACTIONS, MEDIA, execute
 
@@ -177,6 +178,74 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.invoke("get_operation",request_id="vision1")
         self.assertEqual(self.server.calls,2)
+
+    def media_grant(self):
+        self.vision()
+        self.grant.update(instance_ref="inst-model", identity="consumer:inst-model:READER")
+        self.model_context = dict(instance_ref="inst-model", access_identity="consumer:inst-model:READER")
+        self.caller = dict(instance_ref="inst-media", identity="consumer:inst-media:READER")
+        self.media_scope = owner(**self.caller)
+        clip = self.vault.ingest(self.media_scope, self.raw, 60, ["vision", "analyze"])
+        self.args.update(evidence=[clip])
+
+    def model_call(self, action, **args):
+        return execute(self.config, dict(handler=action, context=self.model_context, input=args))
+
+    def test_media_caller_is_operator_only_and_scoped_to_one_consumer(self):
+        self.media_grant()
+        with self.assertRaises(ValueError):
+            self.model_call("evaluate_signal", **self.args)
+        with self.assertRaises(ValidationError):
+            self.model_call("evaluate_signal", **self.args, media_caller=self.caller)
+        self.grant["media_caller"] = self.caller
+        for scope, rights in (
+            (owner("inst-model", self.grant["identity"]), ["analyze", "vision"]),
+            (owner("inst-media", "consumer:inst-media:OTHER"), ["analyze", "vision"]),
+            (owner("another", "consumer:another:READER"), ["analyze", "vision"]),
+            (self.media_scope, ["analyze"]),
+        ):
+            foreign = self.vault.ingest(scope, self.raw, 60, rights)
+            with self.assertRaises(ValueError):
+                self.model_call("evaluate_signal", **dict(self.args, evidence=[foreign]))
+        self.assertEqual(self.server.calls, 0)
+        result = self.model_call("evaluate_signal", **self.args)
+        self.assertEqual(result["result"]["answer"], "yes")
+        self.assertNotIn("inst-media", json.dumps([self.server.last, result]))
+        self.assertEqual(self.model_call("get_operation", request_id="vision1"), result)
+        self.assertEqual(self.model_call("evaluate_signal", **self.args), result)
+        with self.assertRaises(ValueError):
+            execute(self.config, dict(handler="get_operation", input={"request_id": "vision1"},
+                                      context=dict(instance_ref="inst-media", access_identity=self.caller["identity"])))
+        del self.grant["media_caller"]
+        with self.assertRaises(ValueError):
+            self.model_call("get_operation", request_id="vision1")
+        with self.assertRaises(ValueError):
+            self.model_call("evaluate_signal", **self.args)
+        self.assertEqual(self.server.calls, 1)
+
+    def test_invalid_media_caller_cannot_fall_back_to_model_scope(self):
+        self.media_grant()
+        local = self.vault.ingest(owner("inst-model", self.grant["identity"]), self.raw, 60, ["vision", "analyze"])
+        for caller in (None, "", {}, {"instance_ref": "inst-media"}, dict(self.caller, extra=True),
+                       dict(self.caller, instance_ref=""), dict(self.caller, identity="consumer:other:READER"),
+                       dict(self.caller, identity="consumer:inst-media:OTHER"),
+                       dict(self.caller, identity="anonymous:inst-media")):
+            self.grant["media_caller"] = caller
+            with self.subTest(caller=caller), self.assertRaises(ValueError):
+                self.model_call("evaluate_signal", **dict(self.args, evidence=[local]))
+            with self.assertRaises(ValueError):
+                self.model_call("list_models", modality="image")
+        self.assertEqual(self.server.calls, 0)
+
+    def test_media_caller_is_rechecked_before_returning_inference(self):
+        self.media_grant()
+        self.grant["media_caller"] = self.caller
+        self.server.revoke = lambda: self.grant.pop("media_caller")
+        with self.assertRaises(ValueError):
+            self.model_call("evaluate_signal", **self.args)
+        with self.assertRaises(ValueError):
+            self.model_call("get_operation", request_id="vision1")
+        self.assertEqual(self.server.calls, 1)
 
     def test_images_reject_external_and_mismatched_grants(self):
         self.vision()

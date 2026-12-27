@@ -43,6 +43,20 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def media_caller(grant):
+    """Only an operator grant can select a media instance for this consumer."""
+    if "media_caller" not in grant:
+        return grant["instance_ref"], grant["identity"]
+    caller = grant["media_caller"]
+    check(isinstance(caller, dict) and set(caller) == {"instance_ref", "identity"})
+    ref = caller["instance_ref"]
+    check(isinstance(ref, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", ref))
+    principal = re.fullmatch(r"consumer:([^:]+):([A-Za-z_][A-Za-z0-9_]*)", grant["identity"])
+    check(principal and principal[1] == grant["instance_ref"]
+          and caller["identity"] == f"consumer:{ref}:{principal[2]}")
+    return ref, caller["identity"]
+
+
 def media_enabled(route, grant, permission):
     store = grant.get("media_store")
     url = route.get("base_url", "")
@@ -70,7 +84,7 @@ def media_source(route, grant, ref, action, previous=None):
     try:
         path = Path(grant["media_store"]).resolve(strict=True)
         vault = store.Vault(path)
-        op = store.Operation(vault, store.owner(grant["instance_ref"], grant["identity"]))
+        op = store.Operation(vault, store.owner(*media_caller(grant)))
         with vault.open() as db:
             item = db.execute("SELECT info FROM material WHERE id=? AND scope=? AND expires>?",
                               (ref, op.scope, time.time())).fetchone()
@@ -84,6 +98,10 @@ def media_source(route, grant, ref, action, previous=None):
         check(meta["kind"] == kind and len(raw) <= IMAGE_LIMIT)
         source = dict(clip=ref, sha256=sha, expires=expiry, modality=kind,
                       store=hashlib.sha256(str(path).encode()).hexdigest())
+        if "media_caller" in grant:
+            # Keep existing same-instance receipts unchanged. A delegated
+            # receipt must still belong to the granted scope on every read.
+            source["scope"] = op.scope
         if kind=="audio":
             check(meta["rate"]==16000 and 250<=meta["duration_ms"]<=15000)
             source.update(checked=[0,meta["duration_ms"]],gaps=[])
@@ -309,6 +327,7 @@ def execute(config,frame):
     Draft202012Validator(ACTIONS[action]["input_schema"]).validate(args)
     choices={alias:config["routes"][alias] for alias in grant["routes"]}
     if action=="list_models":
+        media_caller(grant)
         items=[]
         for alias,v in choices.items():
             supported=[p for p in v["actions"] if p in grant["actions"] and p in PROCEDURES]

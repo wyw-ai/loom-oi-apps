@@ -34,7 +34,18 @@ SQLite 保存请求摘要、来源引用、模型与修订、已知用量和结�
 
 部署者确认模型能读图片后，在上例的 `routes.local` 下加 `vision: true`，在同一调用人的 grant 下加 `media_store: /srv/media/material.sqlite`。素材库必须已经存在，路径必须是本机绝对路径。保留同级 [media-use](../media-use/) 的 `store.py` 和 `signals.py`，独立打包时可将这两个文件一同放进 worker 目录。推理端必须配置 `location: local` 和严格格式 `http://127.0.0.1:端口/v1`。图片请求禁用代理和重定向。部署者须确保该服务只做本机推理并关闭内容日志。
 
-先由持有方为这次实例和身份登记图片，示例中授权 15 分钟。
+默认按当前 `model-use` 实例和调用身份查找媒体。若同一用户的素材已登记在独立的 `media-use` 实例下，操作员可在上述模型授权项中配置以下字段。
+
+```yaml
+media_store: /srv/media/material.sqlite
+media_caller:
+  instance_ref: inst-media
+  identity: consumer:inst-media:READER
+```
+
+`media_caller` 仅允许从启动配置的 `grants[]` 读取。操作员应核对两个实例属于同一用户，两端身份均须为 `consumer:<各自的实例 ID>:<同一凭据环境变量名>`。示例中两端使用 `READER`。只使用指定媒体身份查库，配置错误或素材不匹配时拒绝请求。模型调用参数不能指定该身份。图片和音频沿用原有用途、到期时间和完整性检查。回执仍归原模型调用人所有，撤销映射后不可继续读取关联结果。
+
+以下示例按默认方式为当前模型实例登记图片，授权 15 分钟。若配置了 `media_caller`，登记时使用其中的实例 ID 和身份。
 
 ```sh
 python -B ../media-use/store.py --db /srv/media/material.sqlite add /srv/import/frame.png --instance-ref inst-example --identity consumer:inst-example:READER --ttl 900 --allow analyze vision
