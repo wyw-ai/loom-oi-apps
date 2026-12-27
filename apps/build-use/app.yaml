@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "app": {"code": "build-use"},
+  "metadata": {"capabilities": ["loom.build.v1"]},
+  "runtime": {"command": ["python", "-B", "worker.py"]},
+  "actions": {
+    "capabilities": {
+      "description": "查看本机操作系统、工具、可用配方、容量和负载。",
+      "input_schema": {"type": "object", "properties": {}, "additionalProperties": false}
+    },
+    "build": {
+      "description": "用本机已核准的配方构建指定 Git 提交。同一任务重试须沿用原 job_id 和相同参数。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+          "repository": {"type": "string"},
+          "recipe": {"type": "string"},
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+        },
+        "required": ["job_id", "repository", "recipe", "commit"],
+        "additionalProperties": false
+      }
+    },
+    "status": {
+      "description": "查询任务进度或最终状态，成功后取得文件名、字节数和 SHA-256。",
+      "input_schema": {
+        "type": "object", "properties": {"job_id": {"type": "string"}},
+        "required": ["job_id"], "additionalProperties": false
+      }
+    },
+    "cancel": {
+      "description": "请求停止本节点上的指定构建，随后用 status 确认是否已停止。",
+      "input_schema": {
+        "type": "object", "properties": {"job_id": {"type": "string"}},
+        "required": ["job_id"], "additionalProperties": false
+      }
+    },
+    "logs": {
+      "description": "读取当前任务最近的构建日志。",
+      "input_schema": {
+        "type": "object", "properties": {"job_id": {"type": "string"}},
+        "required": ["job_id"], "additionalProperties": false
+      }
+    },
+    "read_artifact": {
+      "description": "按字节偏移读取成功构建的制品。对 data 做 Base64 解码，拼接后核对总大小和 SHA-256。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string"}, "name": {"type": "string"},
+          "offset": {"type": "integer", "minimum": 0, "default": 0},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 196608, "default": 196608}
+        },
+        "required": ["job_id", "name"], "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,0 +1,200 @@
+import base64
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from builds import ACTIONS, Builder, CHUNK, Rejected, TAIL
+
+HERE = Path(__file__).resolve().parent
+CALLER = dict(ois_instance_id="ois_a", instance_ref="inst-test", access_identity="consumer:inst-test:test")
+SCRIPT = """
+from pathlib import Path
+import sys
+import time
+
+print("starting", flush=True)
+if len(sys.argv) > 1:
+    if sys.argv[1] == "slow":
+        time.sleep(30)
+    elif sys.argv[1] == "fail":
+        sys.exit(42)
+    elif sys.argv[1] == "modified":
+        Path('build.py').write_text('')
+    elif sys.argv[1] == "missing":
+        sys.exit(0)
+    elif sys.argv[1] == "loud":
+        print('a' * 120000)
+Path("dist").mkdir()
+Path("dist/file.bin").write_bytes(bytes(range(256)) * 2000)
+print("done")
+"""
+
+
+class BuildTest(unittest.TestCase):
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", self.repo, "-c", "user.name=Test",
+                                        "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+                                        *args], stderr=subprocess.PIPE, text=True).strip()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        self.repo = root / "source"
+        self.repo.mkdir()
+        self.git("init", "-b", "main")
+        (self.repo / "build.py").write_text(SCRIPT, encoding="utf8")
+        self.git("add", "build.py")
+        self.git("commit", "-m", "sample")
+        self.args = dict(job_id="build-1", recipe="demo", repository="team/demo",
+                         commit=self.git("rev-parse", "HEAD"))
+        self.recipe = dict(checkout=str(self.repo), repository="team/demo", refs=["refs/heads/main"],
+                           command=[sys.executable, "-B", "build.py"], outputs=["dist/file.bin"])
+        self.config = dict(state_dir=str(root / "state"), recipes={"demo": self.recipe})
+        self.builder = Builder(self.config)
+        self.addCleanup(lambda: self.builder.close())
+
+    def call(self, action, params=None, **kwargs):
+        return self.builder.invoke(action, params if params is not None else dict(job_id="build-1", **kwargs),
+                                   CALLER)
+
+    def submit(self, *command, **kwargs):
+        self.recipe["command"].extend(command)
+        args = dict(self.args, **kwargs)
+        self.assertEqual(self.call("build", args)["state"], "queued")
+
+    def wait(self, job_id="build-1", started=False):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            job = self.call("status", dict(job_id=job_id))
+            if started and "starting" in self.call("logs", dict(job_id=job_id))["text"]:
+                return
+            if not started and job["state"] not in ("running", "queued"):
+                return job
+            time.sleep(.04)
+        self.fail("timed out")
+
+    def test_fresh_checkout_immutable_chunks_and_replay_after_restart(self):
+        (self.repo / "build.py").write_text("raise AssertionError('dirty checkout')")
+        self.submit()
+        result = self.wait()
+        self.assertEqual(result["state"], "succeeded", result)
+        data = bytes(range(256)) * 2000
+        self.assertEqual(result["artifacts"], [dict(name="file.bin", size=len(data),
+                                                  sha256=hashlib.sha256(data).hexdigest())])
+        self.assertIn("done", self.call("logs")["text"])
+        self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertIn("dirty checkout", (self.repo / "build.py").read_text())
+        self.builder.close()
+        self.builder = Builder(self.config)
+        self.assertEqual(self.call("build", self.args), result)
+        self.assertEqual(self.call("cancel"), result)
+        chunks = [self.call("read_artifact", name="file.bin", offset=pos)["data"]
+                  for pos in range(0, len(data), CHUNK)]
+        self.assertEqual(b"".join(base64.b64decode(c) for c in chunks), data)
+        self.assertEqual(self.call("read_artifact", name="file.bin", offset=len(data))["data"], "")
+        for args in [dict(limit=CHUNK + 1), dict(offset=-1), dict(offset=len(data) + 1),
+                     dict(name="../build.log"), dict(limit=True), dict(limit=0)]:
+            with self.subTest(args=args), self.assertRaises(Rejected):
+                self.call("read_artifact", **dict({"name": "file.bin"}, **args))
+
+    def test_busy_retries_and_cancellation(self):
+        self.submit("slow")
+        self.wait(started=True)
+        self.assertEqual(self.call("capabilities", {})["busy"], 1)
+        self.assertEqual(self.call("build", self.args)["state"], "running")
+        with self.assertRaisesRegex(Rejected, "JOB_CONFLICT"):
+            self.call("build", dict(self.args, commit="f" * 40))
+        with self.assertRaisesRegex(Rejected, "NODE_BUSY"):
+            self.call("build", dict(self.args, job_id="other"))
+        self.call("cancel")
+        self.assertEqual(self.wait()["state"], "cancelled")
+        self.assertEqual(self.call("capabilities", {})["busy"], 0)
+        self.assertEqual(self.call("build", self.args)["state"], "cancelled")
+        self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_timeout(self):
+        self.recipe["timeout_seconds"] = 1
+        self.submit("slow")
+        self.assertEqual(self.wait()["error"], "BUILD_TIMEOUT")
+
+    def test_rejects_unapproved_commits_and_supplied_commands(self):
+        for args in [dict(repository="unrelated/demo"), dict(command=["anything"]),
+                     dict(recipe="missing"), dict(job_id="../demo"), dict(commit="refs/heads/main"),
+                     dict(commit="-a" * 20), dict(env={})]:
+            with self.subTest(args=args), self.assertRaises(Rejected):
+                self.call("build", dict(self.args, **args))
+        # A valid SHA from an older commit on the approved branch is still denied.
+        self.git("commit", "--allow-empty", "-m", "new tip")
+        self.submit()
+        self.assertEqual(self.wait()["error"], "COMMIT_DENIED")
+        self.assertEqual(self.call("logs"), dict(text=""))
+
+    def test_results_scoped_to_authenticated_ois_caller(self):
+        self.submit()
+        self.assertEqual(self.wait()["state"], "succeeded")
+        for context in [None, {}, dict(CALLER, access_identity="anonymous:inst-test"),
+                        dict(CALLER, access_identity="connection:other:anonymous:inst-test"),
+                        dict(CALLER, access_identity="consumer:inst-test:other"),
+                        dict(CALLER, instance_ref="inst-other"), dict(CALLER, ois_instance_id="ois_b")]:
+            for action in ("status", "logs", "cancel", "read_artifact"):
+                with self.subTest(action=action, context=context), self.assertRaises(Rejected):
+                    self.builder.invoke(action, dict(job_id="build-1"), context)
+
+    def test_failures_do_not_publish_artifacts(self):
+        for mode, code in (("modified", "SOURCE_CHANGED"), ("missing", "INVALID_OUTPUT"),
+                           ("fail", "COMMAND_EXIT_42")):
+            with self.subTest(mode=mode):
+                self.recipe["command"] = [sys.executable, "-B", "build.py", mode]
+                self.submit(job_id=mode)
+                result = self.wait(mode)
+                self.assertEqual((result["state"], result["error"], result["artifacts"]),
+                                 ("failed", code, []))
+
+    def test_log_tail(self):
+        self.submit("loud")
+        self.wait()
+        self.assertEqual(len(self.call("logs")["text"]), TAIL)
+        self.assertIn("done", self.call("logs")["text"])
+
+    def test_worker_lock_and_crash_recovery(self):
+        with self.assertRaises(OSError):
+            Builder(self.config)
+        self.submit()
+        self.wait()
+        self.builder.close()
+        record = next(Path(self.config["state_dir"]).glob("*/job.json"))
+        record.write_text(json.dumps(dict(self.args, state="running", artifacts=[])), encoding="utf8")
+        self.builder = Builder(self.config)
+        self.assertEqual(self.call("build", self.args)["error"], "WORKER_INTERRUPTED")
+        self.assertEqual(self.call("status")["state"], "failed")
+        self.assertEqual(self.call("capabilities", {})["busy"], 0)
+
+    def test_invalid_config(self):
+        for change in [dict(outputs=["../outside"]), dict(outputs=["one/a", "two/A"]),
+                       dict(outputs=["/outside"]), dict(command="unsafe"),
+                       dict(refs=["main"]), dict(refs=["refs/heads/main~2"])]:
+            with self.subTest(change=change), self.assertRaises(Rejected):
+                Builder(dict(self.config, recipes={"invalid": dict(self.recipe, **change)}))
+
+    def test_manifest_and_stdio(self):
+        manifest = json.loads((HERE / "app.yaml").read_text(encoding="utf8"))
+        self.assertEqual(set(manifest["actions"]), set(ACTIONS))
+        config = dict(self.config, enabled=False, state_dir=self.config["state_dir"] + "-test")
+        frames = [dict(type="start", protocol=1, config=config),
+                  dict(type="invoke", call_id="a", handler="capabilities", input={}, context=CALLER),
+                  dict(type="invoke", call_id="b", handler="build", input=self.args, context=CALLER)]
+        data = "".join(json.dumps(f) + "\n" for f in frames)
+        result = subprocess.run([sys.executable, "-I", "-B", str(HERE / "worker.py")],
+                                input=data.encode(), capture_output=True, check=True, timeout=12)
+        ready, caps, blocked = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(ready["handlers"], list(ACTIONS))
+        self.assertEqual((caps["call_id"], caps["result"]["recipes"]), ("a", ["demo"]))
+        self.assertFalse(caps["result"]["enabled"])
+        self.assertIn("git", caps["result"]["tools"])
+        self.assertEqual(blocked["error"]["code"], "NODE_DISABLED")

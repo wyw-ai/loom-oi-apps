@@ -1,6 +1,6 @@
 # Loom OI Apps
 
-公开、可复用的 OIApp 集合。当前已提供 [github-use 仓库读取包](apps/github-use/README.md)、[media-use 本地处理包](apps/media-use/README.md)、[model-use 推理包](apps/model-use/README.md) 和 [edge-use 网关管理包](apps/edge-use/README.md)，其余目录为目标布局。一个仓库可以独立构建、测试和发布多个包。用户按需安装应用，无须检出整个集合。
+公开、可复用的 OIApp 集合。当前已提供 [github-use 仓库读取包](apps/github-use/README.md)、[media-use 本地处理包](apps/media-use/README.md)、[model-use 推理包](apps/model-use/README.md)、[edge-use 网关管理包](apps/edge-use/README.md) 和 [build-use 构建节点](apps/build-use/README.md)，其余目录为目标布局。一个仓库可以独立构建、测试和发布多个包。用户按需安装应用，无须检出整个集合。
 
 [目标与规范](docs/spec/README.md) · [独立推理、现场操作和媒体交付的联验](docs/spec/goals/inference-and-media.md) · [从第一次进游戏到复用感知和操作程序](docs/spec/goals/inference-and-media.md#wow)
 
@@ -21,6 +21,7 @@
 | `apps/model-use/` | 按用途对材料执行一次推理、提取、向量化或重排 | [未部署 One 和 RA 时仍能作有依据的判断](docs/spec/reference/model-use.md) |
 | `apps/media-use/` | 对已有图片、声音、录像和作品加工、取证并准备播放 | [从片段追到原轨道和时刻，撤权后禁用](docs/spec/reference/media-use.md) |
 | `apps/github-use/` | 按身份查询 GitHub 仓库和版本，向获准服务交付源码与产物 | [匿名、个人登录与持续授权分别验收](docs/spec/goals/github-use.md) |
+| `apps/build-use/` | 在获准节点按本机配方构建指定提交，按任务交付制品 | [发现节点、断线重试、校验制品和取消](docs/spec/goals/build-use.md) |
 | `apps/sandbox-admin/` | 隔离环境模板、实例、设备与卷绑定、快照、恢复和回收 | [两张桌面和一个共享环境](docs/spec/architecture/sandbox.md) |
 | `apps/file-kit/` | 在已授权的 File Store 交换区读写文档 | 只读写目标目录，用回执交付生成文件 |
 | `apps/docker-use/` | 通用 Docker 观察与明确授权的操作 | 诊断权限不隐含容器变更权。受管部署由唯一执行者修改 |
