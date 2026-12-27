@@ -1,5 +1,11 @@
 # build-use 的构建和制品接口
 
+## Windows 构建机工具包
+
+官方软件源 [loom-app-center](https://github.com/wyw-ai/loom-app-center) 中的 `loom/windows-builder` 声明能力要求。DevOps 在安装前检查 Git、Python、OIC、build-use 和 MSVC，按实际目标回读。站点适配器负责本机检查，可通过获准的 OIC 安装受管应用。构建配方、工作目录和并发配额仍由 build-use 校验。
+
+验收使用独立 OIC 和独立工作目录。先确认未发布 build-use，再由商店按预览补齐，核对实例已发布、已连接、版本与可用能力。二次预览应全部复用。还应单独验证缺少本地安装器、设备离线和发布失败，不得因命令退出码为零就登记节点。具体构建还须按配方满足工具链、执行与制品回传要求。
+
 [目标与验收](../goals/build-use.md) · [配置、安装和维护](../../../apps/build-use/README.md) · [参数定义](../../../apps/build-use/app.yaml)
 
 ## 发现与权限

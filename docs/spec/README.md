@@ -1,5 +1,7 @@
 # Loom OI Apps 规范
 
+[Windows 构建机工具包](goals/build-use.md) · [接口与验收](reference/build-use.md)
+
 [应用部署与共享依赖](reference/application-deployment.md)
 
 [集合与发布边界](../../README.md) · [场景验收与交付目标](goals/inference-and-media.md) · [沙箱与共享桌面](architecture/sandbox.md)
