@@ -185,14 +185,16 @@ def app_jwt(config):
                         Path(config["private_key_file"]).read_bytes(), algorithm="RS256")
 
 
-def installation_token(config, installation_id, repo, action):
+def installation_token(config, installation_id, repo, action, *, repo_id=None):
     """Mint short-lived, one-repository, read-only installation access."""
     signed = app_jwt(config)
     permissions = {"metadata": "read"}
     if action != "inspect":
         permissions["actions" if action == "artifact" else "contents"] = "read"
+    scope = ({"repository_ids": [number(repo_id)]} if repo_id is not None
+             else {"repositories": [repo.split("/")[1]]})
     reply = https(API_HOST, f"/app/installations/{installation_id}/access_tokens", token=signed,
-                  post={"repositories": [repo.split("/")[1]], "permissions": permissions})
+                  post={**scope, "permissions": permissions})
     return reply["token"]
 
 

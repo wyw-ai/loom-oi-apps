@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 # A release contains only runtime files. Tests, local configuration and data
 # are never enumerated. Source paths are relative to the tracked apps tree.
 FILES = {
-    "github-use": ("worker.py", "broker.py", "github_read.py", "register.py", "requirements.txt"),
+    "github-use": ("worker.py", "broker.py", "github_read.py", "register.py", "web_app.py",
+                   "web_manifest.py", "requirements.txt"),
     "media-use": ("worker.py", "processors.py", "signals.py", "speakers.py", "store.py", "requirements.txt"),
     "model-use": ("worker.py", "requirements.txt", "media-use/signals.py", "media-use/store.py"),
 }

@@ -1,8 +1,41 @@
 # github-use
 
-**还没有 GitHub App？** 参考[首次创建与安装向导](REGISTER.md)为个人或组织开通可撤销的后台读取权限。仅使用公开仓库可以跳过。
+**DevOps 管理台**　在「设置 → GitHub App 绑定」选择账号或组织，按 GitHub 页面提示确认权限和仓库，返回后即可看到获准读取的仓库。首次部署请管理员按[接入说明](REGISTER.md#devops)启用入口。仅读公开仓库可以跳过。
 
 一个包提供两个入口。OIC 启动 [worker.py](worker.py) 供 Agent 做只读查询。在受信主机上独立启动 [broker.py](broker.py)，RA 可用它连接个人账号，DevOps 可用它下载已授权的源码和工件。只用匿名查询时不必启动 broker。运行环境为 Python 3.11+。仅安装身份需要 [额外依赖](requirements.txt)。
+
+## 管理台绑定
+
+每个站点使用一个独立的 GitHub App 连接。多台 Manager 共用同一个 broker。启用向导后，首次绑定可以直接在 GitHub 创建应用。已有专用应用时可以按下方配置复用。GitHub 上的 **Setup URL** 和 **Callback URL** 都填写 `https://devops.example.org/github/callback`，域名换成本站实际入口。关闭安装时主动请求 OAuth。仓库权限选择只读 Contents 和 Metadata，需要下载工作流产物时再选只读 Actions。请将代理日志配置为不记录回调查询参数。
+
+以下是已有应用的 broker 配置示例。使用 [web_manifest.py](web_manifest.py) 初始化的站点已有独立配置，保留原文件即可。仅 broker 持有 GitHub 应用私钥、客户端密钥和私有状态目录。Manager 只使用内部连接密钥。授权管理和服务读取分别使用不同密钥，不能互换。
+
+```json
+{
+  "principals": [],
+  "app_id": 12345,
+  "client_id": "Iv1.example",
+  "private_key_file": "/srv/private/app.pem",
+  "web_app": {
+    "slug": "my-devops-reader",
+    "origin": "https://devops.example.org",
+    "client_secret_file": "/srv/private/client.secret",
+    "control_key_file": "/srv/private/manager/control.key",
+    "read_key_file": "/srv/private/manager/read.key",
+    "state_dir": "/srv/private/state"
+  }
+}
+```
+
+连接期间，broker 使用十分钟有效、绑定当前浏览器会话的单次状态值。按照 [GitHub 的安装回调要求](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url)，broker 通过带 PKCE 的 OAuth 核对发起人在该 App 中可访问的安装和仓库。安装 ID 仅作为候选。操作完成后，只保留该用户与该安装共同可读的仓库名称和数字 ID、安装身份及权限信息。GitHub 个人令牌和安装令牌均不落盘。可选的 `web_app.owner_id` 将安装限定到一个 GitHub 账号或组织的数字 ID。
+
+| 调用方 | 接口和行为 |
+| --- | --- |
+| Manager 授权管理 | `app_start` 发起安装，`existing: true` 重新核对已有安装。`app_finish` 处理回调并返回下一步 GitHub 地址或可读仓库列表。站点只有一个待完成的安装流程，重新开始会使前一个流程失效 |
+| Manager 授权管理 | `app_status` 实时检查安装并移除已失权的仓库。每次查询最多核对 5,000 个仓库，超限报错。新选的仓库需再次授权同步。`app_disconnect` 断开本站绑定，保留 GitHub 上的应用和已交付版本 |
+| 只读服务 | `status` 和 `app_access` 分别查询本站是否已绑定、指定的 `repository` 是否已获准。两者不请求上游。实际读取时根据仓库数字 ID 和动作重新申请单仓短期令牌。可用动作包括 inspect、resolve、release、archive、release_asset 和获准时的 artifact |
+
+普通 OI 工具不能发起绑定。个人 GitHub 登录、退出不会修改安装范围。若要彻底撤销授权，请在 GitHub 的安装设置卸载应用。
 
 ## 启动本机服务
 

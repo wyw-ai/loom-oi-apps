@@ -11,6 +11,8 @@ import re
 import threading
 import time
 
+import web_app
+import web_manifest
 from github_read import (ACCOUNT, DOWNLOADS, KEY, LOGIN, QUERIES, Download, Failure, Reader,
                          https, installation_token, matches, read_key, repository, require, validate)
 
@@ -152,7 +154,7 @@ class Broker:
     def config(self):
         result = json.loads(self.path.read_bytes())
         require(isinstance(result["principals"], list), "ACCESS_DENIED")
-        return result
+        return web_manifest.resolve(result) if "web_app" in result else result
 
     def authorize(self, auth, action):
         """Reload and fail closed on ACL edits, deleted keys and key collisions."""
@@ -192,11 +194,51 @@ class Broker:
                         match = active[ident][1]
                         role = name
             self.accounts = active
+            if "web_app" in config:
+                for key_file, actions in (("control_key_file", web_app.CONTROL), ("read_key_file", web_app.READ)):
+                    try:
+                        key = read_key(config["web_app"][key_file])
+                    except FileNotFoundError:
+                        continue
+                    if hmac.compare_digest(key, auth[7:]):
+                        require(match is None and role == "control" and action in actions, "ACCESS_DENIED")
+                        role = key_file
+                if match is None and role != "control":
+                    return config, None, role
             require(match and action in match.principal["actions"], "ACCESS_DENIED")
             return config, match, role
 
+    def web_call(self, auth, action, data, config, role):
+        if web_manifest.pending(config):
+            if role == "read_key_file":
+                if action == "status" and data == {}:
+                    return dict(mode="anonymous", authenticated=False)
+                if action == "app_access" and isinstance(data, dict) and set(data) == {"repository"}:
+                    repository(data["repository"])
+                    return dict(allowed=False)
+                raise Failure("ACCESS_DENIED")
+            result = web_manifest.dispatch(config, action, data)
+            if result is not None:
+                return result
+            # Re-read the newly registered GitHub App, then continue the same browser flow.
+            config, match, updated_role = self.authorize(auth, action)
+            require(match is None and updated_role == role and not web_manifest.pending(config), "ACCESS_DENIED")
+            action, data = "app_start", {"session": data["session"]}
+        def recheck():
+            require(self.authorize(auth, action) == (config, None, role), "ACCESS_DENIED")
+
+        app = web_app.WebApp(config, recheck)
+        if role == "control_key_file":
+            result = app.control(action, data)
+        else:
+            result = app.read(action, data)
+        recheck()
+        return result
+
     def call(self, auth, action, data):
         config, account, role = self.authorize(auth, action)
+        if account is None:
+            return self.web_call(auth, action, data, config, role)
         validate(action, data)
         if action in ACCOUNT:
             result = account.control(action, data)

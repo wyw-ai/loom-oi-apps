@@ -1,6 +1,33 @@
 # 第一次为 DevOps 创建 GitHub App
 
-如果只想接入公开仓库，可以直接匿名使用。个人操作私有仓库时，可以走[账号页登录](README.md#个人账号和后台任务)。如果希望退出个人账号后 DevOps 仍能检查并下载指定仓库的版本，请使用本向导。
+公开仓库可以匿名接入。个人访问私有仓库时可在[账号页登录](README.md#个人账号和后台任务)。要让 DevOps 在退出个人账号后仍可读取获准的仓库，请使用 GitHub App。
+
+<a id="devops"></a>
+## 从 DevOps 管理台绑定
+
+**站点已经启用绑定服务时**，直接打开左下角的 **设置 → GitHub App 绑定**。首次创建私有 App 时，组织仓库填写 GitHub 组织名，个人仓库留空。点击创建并绑定，在 GitHub 确认创建、安装、选择仓库和授权。已预设 App 的站点会跳过创建。使用原浏览器完成每次跳转，单个授权流程在 10 分钟后过期。
+
+返回管理台即可看到当前安装范围内、授权人也有权读取的仓库。点击仓库即可填入应用来源。授权只开放仓库内容和元数据的读取权限，默认不申请 Actions 工件权限，也不会触发发布。需要组织批准时，等待批准后用 **关联已有授权** 继续。之后在 GitHub 扩大安装范围，请回管理台点 **重新授权**。**解除绑定** 会停止本站使用这份授权，GitHub 上仍保留应用和安装。
+
+### 站点管理员首次启用
+
+在受信宿主的 `github-use` 目录准备 Python 3.11+。下例假设 Manager 和 broker 共享回环网络，使用默认本机或 Compose 管理台身份 `operator`。把网址换成浏览器访问管理台的准确来源，包含非默认端口，不含路径。使用 HTTPS，本机调试也可用 `http://127.0.0.1:端口`。
+
+```sh
+python -m pip install -r requirements.txt
+python -B web_manifest.py --out "$HOME/.loom-devops-github" --origin https://devops.example.org --admin operator
+python -B broker.py --config "$HOME/.loom-devops-github/broker.json"
+```
+
+- `--out` 指向仓库外的新目录，已有目录不会被覆盖。Windows 需使用 3.11.10+、3.12.4+ 或更高系列。生产环境需让 broker 持续运行并持久化该目录。
+- `--admin` 指定可绑定、解除和读取仓库的 DevOps 身份。自建站点按实际身份填写，省略时为 `admin`。`--reader` 可额外指定只允许列出和读取仓库的身份。两个参数均可重复使用。DevOps 的应用、构建和部署权限仍分别生效。
+- 将 Manager 的 `LOOM_GITHUB_BINDINGS_FILE` 指向生成的 `manager/bindings.json` 绝对路径。已有配置时保留原有身份和服务映射，核对共用的 `base_url` 与服务名 `site-release` 后再合并。所有副本共用同一个 broker，入口要转发 `/github/callback` 并保留查询参数。关闭该路径的查询串日志。
+- 容器部署时可在生成配置时增加 `--manager-dir /run/loom-github`，只将生成的 `manager` 目录只读挂载到该路径。若 Manager 无法访问宿主回环地址，请用受信的 HTTPS 内网代理连接 broker，生成配置时加 `--base-url https://github-broker.internal.example.org`。broker 默认监听 `127.0.0.1:8765`，可用 `--port` 更改端口。不要将 broker 暴露在公网。
+- `manager` 内有不同的管理和读取密钥。仅将其交给受信管理服务。执行构建的容器和 Agent 不可挂载这些文件。应用私钥与 GitHub 客户端密钥保存在 broker 独占的 `state/registration`，不得挂载到 Manager。
+
+本站首次创建使用 [GitHub App Manifest](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)。创建后中断时，先返回设置页检查状态。如果 GitHub 已创建应用而本站未完成保存，先核对 GitHub 的 Developer settings 和 broker 私有目录。若有 `state/registering`，在管理员确认未完成的注册和密钥已妥善处理前不要重复创建。已有 App 的站点可以按 [broker 说明](README.md) 预设安装信息。
+
+## 使用独立本机向导
 
 向导会创建一个由你或组织拥有的私有 GitHub App。你在 GitHub 页面确认创建、安装和选仓。在自己的受信电脑上操作，不必复制 GitHub 令牌、手动下载私钥或设置公网回调。整个过程使用 GitHub.com。组织可能要求由组织所有者审批。
 

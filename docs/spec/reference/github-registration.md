@@ -2,7 +2,15 @@
 
 [管理员使用向导](../../../apps/github-use/REGISTER.md) · [账号与应用边界](../goals/github-use.md) · [离线测试](../../../apps/github-use/test_register.py)
 
-## 入口与会话
+## 从 DevOps 设置接入
+
+[管理台绑定](../../../apps/github-use/REGISTER.md#devops)使用站点独立的 broker。浏览器只访问 GitHub 和 DevOps。GitHub 统一回到已登记来源的 `/github/callback`，由管理台恢复原会话后向 broker 发起控制请求。首次创建时由 broker 生成私有 App 的 Manifest 并完成注册码交换，私钥和客户端密钥只落在其私有目录。已有 App 可以预先配置。
+
+安装回调中的编号仅为候选。broker 使用独立的一次性 state 和 PKCE 授权码核对 GitHub 用户实际可见的安装，取用户与安装可读仓库的交集，按所有者、仓库名称和数字 ID 固定范围。确认时的用户令牌不持久化。安装和授权流程各阶段均绑定发起浏览器，短期状态限时十分钟。站点的两个 Manager 使用同一 broker。
+
+控制身份只允许 `app_status`、`app_start`、`app_finish` 和 `app_disconnect`。只读身份用 `app_access` 确认本地获准范围，取件仍按仓库 ID 申请短期安装令牌。刷新会移除失效仓库，新增仓库须重新授权。解除绑定删除当前授权并使在途结果失效，保留 App 注册和 GitHub 侧安装。
+
+## 独立本机向导的入口与会话
 
 `register.py` 是受信管理员独立执行的本地程序。OIC 不发布注册动作，常驻 broker 不托管注册回调。每次启动只绑定 IPv4 回环随机端口，使用随机路径、独立浏览器 Cookie、一次性注册 state 和本地表单校验值。30 分钟到期，完成后关闭服务。禁止在公网、通用代理或不可信共享主机运行。
 
