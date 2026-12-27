@@ -1,11 +1,12 @@
 """Constrained GitHub reads shared by the OI worker and its local broker."""
 from dataclasses import dataclass
 import hashlib
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 import json
 import os
 from pathlib import Path
 import re
+from ssl import SSLCertVerificationError
 import subprocess
 import threading
 import time
@@ -109,6 +110,22 @@ def accept(path):
     return BINARY if "/releases/assets/" in path else JSON_MIME
 
 
+def _request(host, path, body, headers, download):
+    """Retry a dropped TLS handshake once. Never repeat a possibly transmitted POST."""
+    for attempt in range(2):
+        conn = HTTPSConnection(host, timeout=60 if download else 20)
+        connected = False
+        try:
+            conn.connect()
+            connected = True
+            conn.request("POST" if body is not None else "GET", path, body, headers)
+            return conn, conn.getresponse()
+        except (OSError, HTTPException) as exc:
+            conn.close()
+            if attempt or (connected and body is not None) or isinstance(exc, SSLCertVerificationError):
+                raise Failure("UNAVAILABLE") from None
+
+
 def https(host, path, *, token="", post=None, download=False, follow=True):
     """Only the first API response may redirect an archive. Never forward auth."""
     headers = {"User-Agent": "Loom-github-use", "Accept": accept(path) if follow else "*/*"}
@@ -121,10 +138,9 @@ def https(host, path, *, token="", post=None, download=False, follow=True):
     if post is not None:
         headers["Content-Type"] = "application/json"
         body = json.dumps(post).encode()
-    conn = HTTPSConnection(host, timeout=60 if download else 20)
+    conn, response = _request(host, path, body, headers, download)
     try:
-        conn.request("POST" if post is not None else "GET", path, body, headers)
-        with conn.getresponse() as response:
+        with response:
             if download and follow and response.status in {302, 307}:
                 uri = urlsplit(response.getheader("Location", ""))
                 target = uri.netloc.lower()
@@ -135,7 +151,8 @@ def https(host, path, *, token="", post=None, download=False, follow=True):
                 ), "UNAVAILABLE")
                 return https(target, uri.path + ("?" + uri.query if uri.query else ""),
                              download=True, follow=False)
-            if response.status == 429 or (response.status == 403 and response.getheader("X-RateLimit-Remaining") == "0"):
+            if response.status == 429 or (response.status == 403 and
+                    (response.getheader("X-RateLimit-Remaining") == "0" or response.getheader("Retry-After"))):
                 raise Failure("RATE_LIMITED")
             if response.status not in {200, 201}:
                 raise Failure({401: "AUTH_REQUIRED", 403: "ACCESS_DENIED", 404: "NOT_FOUND",
@@ -147,6 +164,8 @@ def https(host, path, *, token="", post=None, download=False, follow=True):
             require(len(raw) <= limit, "TOO_LARGE")
             require(length is None or length == len(raw), "UNAVAILABLE")
             return raw if download else json.loads(raw)
+    except (OSError, HTTPException, ValueError):
+        raise Failure("UNAVAILABLE") from None
     finally:
         conn.close()
 
@@ -198,6 +217,13 @@ def installation_token(config, installation_id, repo, action, *, repo_id=None):
              else {"repositories": [repo.split("/")[1]]})
     reply = https(API_HOST, f"/app/installations/{installation_id}/access_tokens", token=signed,
                   post={**scope, "permissions": permissions})
+    if "permissions" in reply:
+        require(reply["permissions"] == permissions, "ACCESS_DENIED")
+    if "repositories" in reply:
+        rows = reply["repositories"]
+        require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+                and repository(rows[0]["full_name"]) == repo
+                and (repo_id is None or number(rows[0]["id"]) == repo_id), "ACCESS_DENIED")
     return reply["token"]
 
 
@@ -227,10 +253,11 @@ class Download:
 
 
 class Reader:
-    def __init__(self, *, token="", gh_login="", allowed=("*",)):
+    def __init__(self, *, token="", gh_login="", allowed=("*",), repo_id=None):
         self.token = token
         self.gh_login = gh_login
         self.allowed = allowed
+        self.repo_id = repo_id
 
     def api(self, path, download=False):
         if self.gh_login:
@@ -265,7 +292,10 @@ class Reader:
         repo = repository(data["repository"])
         require(self.permits(repo), "ACCESS_DENIED")
         base = "/repos/" + repo
-        details = overview(self.api(base))
+        item = self.api(base)
+        if self.repo_id is not None:
+            require(number(item["id"]) == self.repo_id, "ACCESS_DENIED")
+        details = overview(item)
         require(details["repository"].lower() == repo, "ACCESS_DENIED")
         if action == "inspect":
             return details

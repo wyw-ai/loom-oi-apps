@@ -6,7 +6,7 @@
 
 | 手里有什么，要做什么 | 阅读入口 |
 | --- | --- |
-| 匿名读公开仓库，登录后读可见的私有仓库，为已绑定应用独立授权 | [账号与应用授权验收](goals/github-use.md) · [四项查询及受信服务](../../apps/github-use/README.md) · [首次注册](reference/github-registration.md) |
+| 公开仓库匿名读，个人与组织授权并存，按仓库地址取件 | [账号与应用授权验收](goals/github-use.md) · [四项查询及受信服务](../../apps/github-use/README.md) · [注册与匹配](reference/github-registration.md) |
 | 接管已有网关，独立运行或只委托部分规则给编排器 | [目标与验收](goals/edge-use.md) · [归属与八个动作](reference/edge-use.md) |
 | 事件或程序要判断、生成、提取、向量化或排序 | [model-use 的七项调用](reference/model-use.md) |
 | 在通话中听原声、结合画面理解现场，或检查原声不可用时的处理 | [连续感知与按需理解](architecture/inference-and-media.md#live-perception) · [联验](goals/inference-and-media.md#call) |

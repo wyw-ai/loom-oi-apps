@@ -31,13 +31,16 @@ def resolve(config):
         return config
     app = json.loads((root / "registration.json").read_bytes())
     require(app["callback"] == callback(web), "ACCESS_DENIED")
+    if "owner" in app:
+        require(matches(LOGIN, app["owner"]) and app["kind"] in ("personal", "organization"), "ACCESS_DENIED")
+        web = dict(web, owner=app["owner"], kind=app["kind"])
     return dict(config, app_id=app["app_id"], client_id=app["client_id"],
                 private_key_file=str(root / "app.pem"),
                 web_app=dict(web, slug=app["slug"], owner_id=app["owner_id"],
                              client_secret_file=str(root / "client.secret")))
 
 
-def _start(root, redirect, data):
+def _start(root, redirect, data, *, managed=False):
     require(set(data) <= {"session", "organization"})
     org = data.get("organization")
     if "organization" in data:
@@ -49,7 +52,8 @@ def _start(root, redirect, data):
         except FileNotFoundError:
             pass
     state = secrets.token_urlsafe(32)
-    ticket = dict(session=data["session"], organization=org, callback=redirect, expires=time.time() + TTL)
+    ticket = dict(session=data["session"], organization=org, callback=redirect,
+                  managed=managed, expires=time.time() + TTL)
     save(root / f"manifest-{digest(state)}.json", ticket)
     prefix = f"/organizations/{org}" if org else ""
     origin = redirect.removesuffix("/github/callback")
@@ -81,34 +85,45 @@ def _convert(ticket, code):
             and app["pem"].startswith(("-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----")),
             "UNAVAILABLE")
     registration = dict(app_id=number(app["id"]), slug=slug, client_id=app["client_id"],
+                        owner=owner["login"], kind="organization" if org else "personal",
                         owner_id=number(owner["id"]), callback=ticket["callback"])
     return registration, app["pem"], app["client_secret"]
 
 
-def _finish(root, redirect, data):
+def _finish(root, redirect, data, *, destination=None):
     require(set(data) == {"session", "state", "code"}
             and matches(r"[A-Za-z0-9_-]{43}", data["state"])
             and matches(r"[a-zA-Z0-9_-]{16,128}", data["code"]))
-    target = root / "registration"
-    staging = root / "registering"
-    flow = root / f"manifest-{digest(data['state'])}.json"
+    nonce = digest(data["state"])
+    staging = root / (f"registering-{nonce}" if destination else "registering")
+    flow = root / f"manifest-{nonce}.json"
     try:
         ticket = json.loads(flow.read_bytes())
         require(ticket["expires"] > time.time() and ticket["callback"] == redirect
+                and ticket.get("managed", False) == bool(destination)
                 and hmac.compare_digest(ticket["session"], data["session"]), "LOGIN_EXPIRED")
-        staging.mkdir(mode=0o700)  # One conversion at a time, including across broker processes.
+        staging.mkdir(mode=0o700)
     except FileNotFoundError:
         raise Failure("LOGIN_EXPIRED") from None
     except FileExistsError:
         raise Failure("ACCESS_DENIED") from None
     try:
-        require(not target.exists() and not target.is_symlink(), "ACCESS_DENIED")
-        flow.unlink()  # Consume before making the one-time GitHub request.
+        target = root / "registration"
+        if not destination:
+            require(not target.exists() and not target.is_symlink(), "ACCESS_DENIED")
+        try:
+            flow.unlink()  # Consume before making the one-time GitHub request.
+        except FileNotFoundError:
+            raise Failure("LOGIN_EXPIRED") from None
         record, pem, secret = _convert(ticket, data["code"])
         private_file(staging / "app.pem", pem)
         private_file(staging / "client.secret", secret + "\n")
         save(staging / "registration.json", record)
+        if destination:
+            target = destination(record) / "registration"
+            require(not target.exists() and not target.is_symlink(), "ACCESS_DENIED")
         staging.rename(target)  # Publish only after every private file is closed.
+        return target.parent, ticket["expires"]
     except Exception:
         # Keep a partial key set private for the operator if storage failed.
         if not any(staging.iterdir()):

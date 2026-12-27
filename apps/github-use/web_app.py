@@ -59,12 +59,13 @@ def pages(path, field, token):
 
 def verify_installation(config, item, iid):
     if "owner_id" in config["web_app"]:
-        require(item["account"]["id"] == config["web_app"]["owner_id"], "ACCESS_DENIED")
-    require(item["id"] == iid and item["app_id"] == int(config["app_id"])
+        require(number(item["account"]["id"]) == config["web_app"]["owner_id"], "ACCESS_DENIED")
+    require(number(item["id"]) == iid and number(item["app_id"]) == int(config["app_id"])
             and item["app_slug"] == config["web_app"]["slug"] and item["suspended_at"] is None
             and item["repository_selection"] in ("all", "selected")
             and item["account"]["type"] in ("User", "Organization")
-            and matches(gh.LOGIN, item["account"]["login"]), "ACCESS_DENIED")
+            and matches(gh.LOGIN, item["account"]["login"]) and "--" not in item["account"]["login"],
+            "ACCESS_DENIED")
     granted = item["permissions"]
     require(granted.get("contents") == "read" and set(granted) <= {"contents", "metadata", "actions"}
             and all(v == "read" for v in granted.values()), "ACCESS_DENIED")
@@ -95,6 +96,8 @@ def inventory(config, iid, owner_id, approved):
 
 class WebApp:
     """One current installation and one pending handoff per broker state directory."""
+
+    scope = None
 
     def __init__(self, config, recheck):
         self.config = config
@@ -140,7 +143,7 @@ class WebApp:
 
     def start(self, db, session, iid=None, *, install=False, expires=None):
         state = secrets.token_urlsafe(32)
-        flow = dict(session=session, state=digest(state), expires=expires or time.time() + TTL)
+        flow = dict(session=session, state=digest(state), expires=expires or time.time() + TTL, scope=self.scope)
         if install:
             url = f"https://github.com/apps/{self.slug}/installations/new?state={state}"
         else:
@@ -153,7 +156,7 @@ class WebApp:
         self.save(db, "flow", flow)
         return {"url": url}
 
-    def confirm(self, flow, code):
+    def user_installation(self, flow, code):
         oauth = gh.https("github.com", "/login/oauth/access_token", post=dict(
             client_id=self.config["client_id"], client_secret=gh.read_key(self.secret),
             code=code, redirect_uri=self.callback, code_verifier=flow["verifier"]))
@@ -168,6 +171,11 @@ class WebApp:
         install = choices[0]
         iid = number(install["id"])
         verify_installation(self.config, install, iid)
+        return install, token
+
+    def confirm(self, flow, code):
+        install, token = self.user_installation(flow, code)
+        iid = install["id"]
         owner_id = number(install["account"]["id"])
         path = f"/user/installations/{iid}/repositories"
         approved = {repository(r["full_name"]): number(r["id"]) for r in pages(path, "repositories", token)}
@@ -177,20 +185,26 @@ class WebApp:
         binding = dict(installation_id=iid, owner_id=owner_id, actions=actions,
                        approved={name: approved[name] for name in names},
                        generation=secrets.token_hex(16))
+        self.commit_binding(flow, binding)
+        return result
+
+    def commit_binding(self, flow, binding):
         self.recheck()
         with self.transaction() as db:
             require(self.load(db, "flow").get("claim") == flow["claim"]
                     and time.time() < flow["expires"], "LOGIN_EXPIRED")
-            self.save(db, "binding", binding)
+            self.store_binding(db, binding)
             db.execute("DELETE FROM state WHERE key='flow'")
-        return result
+
+    def store_binding(self, db, binding):
+        self.save(db, "binding", binding)
 
     def finish(self, data):
         require(set(data) <= {"session", "state", "installation_id", "code", "setup_action"}
                 and matches(r"[A-Za-z0-9_-]{43}", data.get("state")))
         with self.transaction() as db:
             flow = self.load(db, "flow")
-            require(flow.get("expires", 0) > time.time()
+            require(flow.get("expires", 0) > time.time() and flow.get("scope") == self.scope
                     and hmac.compare_digest(flow["session"], data["session"])
                     and hmac.compare_digest(flow.get("state", ""), digest(data["state"])), "LOGIN_EXPIRED")
             if "verifier" not in flow:

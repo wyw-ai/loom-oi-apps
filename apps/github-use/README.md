@@ -1,12 +1,20 @@
 # github-use
 
-**DevOps 管理台**　在「设置 → GitHub App 绑定」选择账号或组织，按 GitHub 页面提示确认权限和仓库，返回后即可看到获准读取的仓库。内置绑定服务的 Manager 会自动启动站点专用的 broker，详见[接入说明](REGISTER.md#devops)。仅读公开仓库可以跳过。
+**DevOps 管理台**　在「设置 → GitHub App 绑定」添加个人或组织授权。在应用里粘贴仓库地址即可匹配，公开仓库可跳过绑定。详见[接入说明](REGISTER.md#devops)。
 
 一个包提供两个入口。OIC 启动 [worker.py](worker.py) 供 Agent 做只读查询。在受信主机上独立启动 [broker.py](broker.py)，RA 可用它连接个人账号，DevOps 可用它下载已授权的源码和工件。只用匿名查询时不必启动 broker。运行环境为 Python 3.11+。仅安装身份需要 [额外依赖](requirements.txt)。
 
 ## 管理台绑定
 
-每个站点使用一个独立的 GitHub App 连接。内置模式下，每个 Manager 启动一个 [managed.py](managed.py) 子进程，同站点的副本共享私有状态目录。外接模式下，多台 Manager 共用同一个独立 broker。
+### Manager 内置模式
+
+每个 Manager 按需启动一个 [managed.py](managed.py) 子进程，同站点副本共享[私有状态目录](REGISTER.md#managed)。个人和各组织分别绑定，可同时使用。旧授权保留原范围，明确重新授权后才跟随 GitHub 安装范围。升级时仍在进行的授权须从管理台重新发起。
+
+管理台通过 `app_status` 获取授权摘要。添加、继续或断开时只操作对应记录。管理台和 Agent 都按仓库完整地址接入应用，读取服务按所有者定位授权，再核对目标仓库的当前安装与读取权限。授权不足时停止，不轮试其他身份。详见[注册与匹配协议](../../docs/spec/reference/github-registration.md)。
+
+### 外接独立 broker
+
+多台 Manager 可共用一个指定的外置 broker。以下配置和接口表仅适用于外接模式下的 `web_app`，每份配置对应一个安装。
 
 首次绑定可以直接在 GitHub 创建应用。已有专用应用时可以按下方配置复用。GitHub 上的 **Setup URL** 和 **Callback URL** 都填写 `https://devops.example.org/github/callback`，域名换成本站实际入口。关闭安装时主动请求 OAuth。仓库权限选择只读 Contents 和 Metadata，需要下载工作流产物时再选只读 Actions。请将代理日志配置为不记录回调查询参数。
 
@@ -29,11 +37,11 @@
 }
 ```
 
-连接期间，broker 使用十分钟有效、绑定当前浏览器会话的单次状态值。按照 [GitHub 的安装回调要求](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url)，broker 通过带 PKCE 的 OAuth 核对发起人在该 App 中可访问的安装和仓库。安装 ID 仅作为候选。操作完成后，只保留该用户与该安装共同可读的仓库名称和数字 ID、安装身份及权限信息。GitHub 个人令牌和安装令牌均不落盘。可选的 `web_app.owner_id` 将安装限定到一个 GitHub 账号或组织的数字 ID。
+外置服务按用户与安装的共同范围授权。绑定流程十分钟内有效，通过 PKCE 核验安装归属，个人令牌及安装令牌不持久保存。
 
 | 调用方 | 接口和行为 |
 | --- | --- |
-| Manager 授权管理 | `app_start` 发起安装，`existing: true` 重新核对已有安装。`app_finish` 处理回调并返回下一步 GitHub 地址或可读仓库列表。站点只有一个待完成的安装流程，重新开始会使前一个流程失效 |
+| Manager 授权管理 | `app_start` 发起安装，`existing: true` 重新核对已有安装。`app_finish` 处理回调并返回下一步 GitHub 地址或可读仓库列表。该外接配置只能有一个待完成的安装流程，重新开始会使前一个流程失效 |
 | Manager 授权管理 | `app_status` 实时检查安装并移除已失权的仓库。每次查询最多核对 5,000 个仓库，超限报错。新选的仓库需再次授权同步。`app_disconnect` 断开本站绑定，保留 GitHub 上的应用和已交付版本 |
 | 只读服务 | `status` 和 `app_access` 分别查询本站是否已绑定、指定的 `repository` 是否已获准。两者不请求上游。实际读取时根据仓库数字 ID 和动作重新申请单仓短期令牌。可用动作包括 inspect、resolve、release、archive、release_asset 和获准时的 artifact |
 

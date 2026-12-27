@@ -5,19 +5,33 @@
 <a id="devops"></a>
 ## 从 DevOps 管理台绑定
 
-使用有绑定权限的账号打开 **设置 → GitHub App 绑定**。首次创建私有 App 时，组织仓库填写 GitHub 组织名，个人仓库留空。点击创建并绑定，在 GitHub 确认创建、安装、选择仓库和授权。已预设 App 的站点会跳过创建。使用原浏览器完成每次跳转，单个授权流程在 10 分钟后过期。
+使用 Manager 内置服务时，在 **设置 → GitHub App 绑定** 添加个人或组织授权。个人账号与多个组织的授权可以并存。添加组织时填写组织登录名，在 GitHub 确认创建、安装与仓库范围。建议仅选所需仓库。请在十分钟内用原浏览器完成跳转。若需组织审批，请等组织所有者批准后回到原授权继续。
 
-返回管理台即可看到当前安装范围内、授权人也有权读取的仓库。点击仓库即可填入应用来源。授权只开放仓库内容和元数据的读取权限，默认不申请 Actions 工件权限，也不会触发发布。需要组织批准时，等待批准后用 **关联已有授权** 继续。之后在 GitHub 扩大安装范围，请回管理台点 **重新授权**。**解除绑定** 会停止本站使用这份授权，GitHub 上仍保留应用和安装。
+在添加应用时粘贴 `https://github.com/owner/repo`。管理台自动核对仓库所属账号或组织及读取权限。若从这里跳转授权，浏览器仅暂存仓库地址。返回后请重新核对构建设置，手动预览并确认登记或发布。
 
+新增授权按 GitHub 当前安装范围逐仓核对，调整范围请到 GitHub 安装设置。旧版授权保留原范围上限，需在原记录重新确认后才跟随安装范围。断开只停止本站后续使用这一项，其他授权、已有版本与部署不变。
+
+<a id="managed"></a>
 ### Manager 内置模式
 
 带有内置绑定服务的 Manager 按需运行 [managed.py](managed.py)，使用系统的 `openssl` 命令签名，无需单独安装 Python 依赖或启动服务。入口应通过 HTTPS 提供管理台，保留 `/github/callback` 的查询参数，并关闭该路径的查询串日志。本机调试也支持 HTTP 回环地址。
 
-每个 Manager 通过 `--origin` 传入管理台来源，通过 `--state` 指定本站的持久化私有目录。各副本应共享同一目录和来源。Linux 下目录须归运行账户所有且仅该账户可访问。保留其中的 `manager/` 调用密钥、`registration/` 应用密钥和 `installation.sqlite3` 授权记录，禁止向构建容器或 Agent 开放该目录。创建中断后若存在 `registering/`，先核对 GitHub 侧的应用和本机密钥，再处理未完成的注册。
+每个 Manager 通过 `--origin` 传入管理台来源，通过 `--state` 指定本站的持久化私有目录。各副本应共享同一目录和来源。Linux 下目录须归运行账户所有且仅该账户可访问。请完整保留该目录，禁止向构建容器或 Agent 开放。
+
+| 相对 `--state` 的路径 | 用途 |
+| --- | --- |
+| `manager/` | 各副本沿用的管理和读取密钥 |
+| `apps/<id>/registration/`、`apps/<id>/installation.sqlite3` | 每个新增授权独立的应用密钥、注册信息与安装记录 |
+| `registration/`、`installation.sqlite3` | 升级前已有的注册与安装记录，原位保留 |
+| `registering-<hash>/` 或旧版 `registering/` | 注册中转目录。若创建中断，先核对 GitHub 侧应用和本机密钥，再处理未完成的注册 |
+
+升级前尚未完成的回调不能继续使用。请等各副本升级完成，从管理台重新发起授权。若已有注册，请在原记录上重新确认。不要重放旧回调或重复创建已有应用。
 
 子进程在 `127.0.0.1` 上使用临时端口，启动后向标准输出写入一行 JSON，仅包含 `base_url`、`read_key_file` 和 `control_key_file`。Manager 保持标准输入管道打开，关闭管道即结束子进程。
 
 ### 外接独立 broker
+
+此方式沿用外置 broker 的单份安装配置和明确批准的仓库范围。需要同站点同时管理多个所有者时，使用上面的 Manager 内置模式。
 
 在受信宿主的 `github-use` 目录准备 Python 3.11+。下例假设 Manager 和 broker 共享回环网络，使用默认本机或 Compose 管理台身份 `operator`。把网址换成浏览器访问管理台的准确来源，包含非默认端口，不含路径。使用 HTTPS，本机调试也可用 `http://127.0.0.1:端口`。
 
@@ -28,7 +42,7 @@ python -B broker.py --config "$HOME/.loom-devops-github/broker.json"
 ```
 
 - `--out` 指向仓库外的新目录，已有目录不会被覆盖。Windows 需使用 3.11.10+、3.12.4+ 或更高系列。生产环境需让 broker 持续运行并持久化该目录。
-- `--admin` 指定可绑定、解除和读取仓库的 DevOps 身份。自建站点按实际身份填写，省略时为 `admin`。`--reader` 可额外指定只允许列出和读取仓库的身份。两个参数均可重复使用。DevOps 的应用、构建和部署权限仍分别生效。
+- `--admin` 指定可绑定、解除和读取仓库的 DevOps 身份。自建站点按实际身份填写，省略时为 `admin`。`--reader` 可额外指定只能查看状态、核对和读取已授权仓库的身份。两个参数均可重复使用。DevOps 的应用、构建和部署权限仍分别生效。
 - 将 Manager 的 `LOOM_GITHUB_BINDINGS_FILE` 指向生成的 `manager/bindings.json` 绝对路径。已有配置时保留原有身份和服务映射，核对共用的 `base_url` 与服务名 `site-release` 后再合并。所有副本共用同一个 broker，入口要转发 `/github/callback` 并保留查询参数。关闭该路径的查询串日志。
 - 容器部署时可在生成配置时增加 `--manager-dir /run/loom-github`，只将生成的 `manager` 目录只读挂载到该路径。若 Manager 无法访问宿主回环地址，请用受信的 HTTPS 内网代理连接 broker，生成配置时加 `--base-url https://github-broker.internal.example.org`。broker 默认监听 `127.0.0.1:8765`，可用 `--port` 更改端口。不要将 broker 暴露在公网。
 - `manager` 内有不同的管理和读取密钥。仅将其交给受信管理服务。执行构建的容器和 Agent 不可挂载这些文件。应用私钥与 GitHub 客户端密钥保存在 broker 独占的 `state/registration`，不得挂载到 Manager。

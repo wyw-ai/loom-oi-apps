@@ -3,6 +3,7 @@ import io
 import json
 from http.client import HTTPConnection
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -207,6 +208,16 @@ class Access(Fixture):
         with self.assertRaisesRegex(github.Failure, "ACCESS_DENIED"):
             self.call("status", key=3)
 
+    def test_reject_broader_installation_token_before_read(self):
+        for extra in (dict(permissions={"contents": "write"}), dict(repositories=[PROJECT, PROJECT]),
+                      dict(repositories=[dict(PROJECT, full_name="other/project")])):
+            self.https.reset_mock()
+            self.https.side_effect = [dict(token="overbroad", **extra)]
+            with patch("github_read.app_jwt", return_value="signed-app"), self.assertRaisesRegex(
+                    github.Failure, "ACCESS_DENIED"):
+                self.call("resolve", PRIVATE, 3)
+            self.https.assert_called_once()
+
 
 class Read(Fixture):
     def test_anonymous_metadata_and_search(self):
@@ -327,6 +338,42 @@ class Read(Fixture):
 
 
 class Transport(unittest.TestCase):
+    @patch("github_read.HTTPSConnection")
+    def test_recover_handshake_but_never_replay_posted_code(self, open_conn):
+        handshake, connected = Mock(), Mock()
+        open_conn.side_effect = [handshake, connected]
+        handshake.connect.side_effect = ssl.SSLEOFError()
+        connected.getresponse.side_effect = ConnectionResetError()
+        with self.assertRaisesRegex(github.Failure, "UNAVAILABLE"):
+            github.https("github.com", "/login/oauth/access_token", post=dict(code="one-time"))
+        handshake.request.assert_not_called()
+        connected.request.assert_called_once()
+        self.assertEqual(open_conn.call_count, 2)
+        self.assertEqual(connected.request.call_args.args[0], "POST")
+
+    @patch("github_read.HTTPSConnection")
+    def test_get_recovers_from_disconnect_but_never_ignores_certificate_errors(self, open_conn):
+        first, second, failed = Mock(), Mock(), Mock()
+        open_conn.side_effect = [first, second, failed]
+        first.getresponse.side_effect = ConnectionResetError()
+        response = second.getresponse.return_value = io.BytesIO(b"{}")
+        response.status, response.length = 200, 2
+        self.assertEqual(github.https(github.API_HOST, BASE), {})
+        failed.connect.side_effect = ssl.SSLCertVerificationError()
+        with self.assertRaisesRegex(github.Failure, "UNAVAILABLE"):
+            github.https(github.API_HOST, BASE)
+        failed.request.assert_not_called()
+        self.assertEqual(open_conn.call_count, 3)
+
+    @patch("github_read.HTTPSConnection")
+    def test_secondary_rate_limit_is_not_a_revocation(self, open_conn):
+        response = open_conn.return_value.getresponse.return_value = io.BytesIO()
+        response.status = 403
+        response.getheader = {"Retry-After": "30"}.get
+        with self.assertRaisesRegex(github.Failure, "RATE_LIMITED"):
+            github.https(github.API_HOST, BASE)
+        self.assertEqual(open_conn.call_count, 1)
+
     @patch("github_read.HTTPSConnection")
     def test_signed_redirect_drops_auth(self, open_conn):
         first, second = Mock(), Mock()
