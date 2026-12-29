@@ -12,7 +12,7 @@
 | --- | --- |
 | 公开仓库匿名读，个人与组织授权并存，按仓库地址取件 | [账号与应用授权验收](goals/github-use.md) · [四项查询及受信服务](../../apps/github-use/README.md) · [注册与匹配](reference/github-registration.md) |
 | 接管已有网关，独立运行或只委托部分规则给编排器 | [目标与验收](goals/edge-use.md) · [归属与八个动作](reference/edge-use.md) |
-| 在独立主机上构建指定提交并取回安装包等文件 | [节点接入与验收](goals/build-use.md) · [六个动作和重试约定](reference/build-use.md) · [本机配方](../../apps/build-use/README.md) |
+| 在独立主机上构建指定提交并取回安装包等文件 | [节点接入与验收](goals/build-use.md) · [六个动作和重试约定](reference/build-use.md) · [构建与交付的边界](reference/build-use.md#handoff) · [本机配方](../../apps/build-use/README.md) |
 | 事件或程序要判断、生成、提取、向量化或排序 | [model-use 的七项调用](reference/model-use.md) |
 | 在通话中听原声、结合画面理解现场，或检查原声不可用时的处理 | [连续感知与按需理解](architecture/inference-and-media.md#live-perception) · [联验](goals/inference-and-media.md#call) |
 | 让模型自己选看一段音视频，核实它拿到了哪几帧、哪条音轨 | [输入组合与按需读取](reference/model-use.md#native-input) · [范围与缺口](architecture/inference-and-media.md#media-window) · [盖桥时喊停](goals/inference-and-media.md#bridge) |

@@ -118,9 +118,29 @@ def stop_tree(process):
         process.kill()
 
 
+def command_env(command, overrides):
+    env = dict(os.environ)
+    if os.name == "nt" and Path(command[0]).name.casefold() in ("powershell", "powershell.exe"):
+        # Windows PowerShell 5 can import incompatible built-ins from its parent pwsh 7.
+        # Keep user/site modules and an explicit recipe path, including its key casing.
+        inherited = env.pop("PSMODULEPATH", "")
+        if inherited and not any(k.upper() == "PSMODULEPATH" for k in overrides):
+            paths = []
+            for item in inherited.split(os.pathsep):
+                path = Path(item)
+                if (path.name.casefold() == "modules" and path.is_absolute() and len(path.drive) == 2
+                        and (path.parent / "pwsh.exe").is_file()):
+                    continue
+                paths.append(item)
+            if paths:
+                env["PSMODULEPATH"] = os.pathsep.join(paths)
+    env.update(overrides)
+    return env
+
+
 def run_command(command, cwd, env, output, cancelled, timeout, timeout_code):
     with subprocess.Popen(
-            command, cwd=cwd, env={**os.environ, **env},
+            command, cwd=cwd, env=command_env(command, env),
             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
             start_new_session=os.name != "nt") as process:
         end = time.monotonic() + timeout
