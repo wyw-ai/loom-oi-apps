@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -8,8 +9,9 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from builds import ACTIONS, Builder, CHUNK, Rejected, TAIL
+from builds import ACTIONS, Builder, CHUNK, Rejected, TAIL, command_env
 
 HERE = Path(__file__).resolve().parent
 CALLER = dict(ois_instance_id="ois_a", instance_ref="inst-test", access_identity="consumer:inst-test:test")
@@ -34,6 +36,25 @@ Path("dist").mkdir()
 Path("dist/file.bin").write_bytes(bytes(range(256)) * 2000)
 print("done")
 """
+
+
+class CommandEnvTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell module discovery")
+    def test_windows_powershell_ignores_only_inherited_pwsh_builtins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "pwsh.exe").touch()
+            custom = [str(root / "private"), str(root / "site" / "Modules")]
+            path = os.pathsep.join([custom[0], str(root / "Modules"), custom[1]])
+            with patch.dict(os.environ, PSMODULEPATH=path):
+                shell = [str(root / "PowerShell.EXE")]
+                self.assertEqual(command_env(shell, {})["PSMODULEPATH"], os.pathsep.join(custom))
+                self.assertEqual(command_env(["pwsh.exe"], {})["PSMODULEPATH"], path)
+                self.assertEqual(command_env(["cmd.exe"], {})["PSMODULEPATH"], path)
+                env = command_env(shell, {"PSModulePath": path})
+                self.assertNotIn("PSMODULEPATH", env)
+                self.assertEqual(env["PSModulePath"], path)
+                self.assertEqual(os.environ["PSMODULEPATH"], path)
 
 
 class BuildTest(unittest.TestCase):
