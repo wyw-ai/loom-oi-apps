@@ -60,7 +60,14 @@ def validate(profile):
                 port = int(endpoint.split(":")[-1])
                 check(1 <= port <= 65535 and port not in (22, 65533))
     else:
-        check(adapter["driver"] == "nginx" and set(adapter) == {"driver", "file", "hosts"})
+        check(adapter["driver"] == "nginx" and set(adapter) - {"public_proxy", "origin"} == {"driver", "file", "hosts"})
+        check(type(adapter.get("public_proxy", False)) is bool)
+        if "origin" in adapter:
+            from adapters import nginx_origin
+            try:
+                nginx_origin(adapter)
+            except ValueError:
+                raise InstallError("invalid_origin") from None
         check(isinstance(adapter["hosts"], list) and adapter["hosts"] and
               all(re.fullmatch(r"[a-z0-9.-]+", h) for h in adapter["hosts"]))
 
@@ -204,6 +211,7 @@ def run(command, path):
     trusted(path)
     check(path.stat().st_size < 65536)
     trusted(ROOT / "adapters.py")
+    sys.path.insert(0, str(ROOT))
     profile = json.loads(path.read_bytes())
     files = render(profile)
     name, user = profile["name"], profile["user"]
@@ -216,7 +224,6 @@ def run(command, path):
     source = Path(profile["adapter"]["file"])
     trusted(source)
     check(source.stat().st_size + path.stat().st_size < (1 << 20), "gateway_too_large")
-    sys.path.insert(0, str(ROOT))
     from adapters import Adapter
     live = Adapter(profile["adapter"]).inspect()
     present = existing(root, files)

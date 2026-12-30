@@ -34,6 +34,42 @@ class ProjectionInstaller(unittest.TestCase):
                            "ListenStream=/run/" + profile["name"] + ".sock"]:
                 self.assertIn(option, listener)
 
+    def test_public_nginx_projection_is_a_separate_read_only_mode(self):
+        profile = example("nginx")
+        adapter = profile["adapter"]
+        adapter["public_proxy"] = True
+        files = install.render(profile)
+        policy = next(json.loads(x) for f, (x, _) in files.items() if f.name == "projection.json")
+        self.assertEqual(policy, dict(driver="nginx", public_proxy=True, hosts=adapter["hosts"]))
+        for override in ({"public_proxy": 1}, {"public_proxy": "yes"}, {"reload_unit": "nginx.service"}):
+            with self.assertRaises(install.InstallError):
+                install.render(dict(profile, adapter={**adapter, **override}))
+
+    def test_origin_policy_is_for_public_nginx_only(self):
+        profile = example("nginx")
+        adapter = profile["adapter"]
+        origin = dict(name="site-origin", members=["127.0.0.1:21001", "10.0.0.5:18080"])
+        adapter["origin"] = origin
+        with self.assertRaises(install.InstallError):
+            install.validate(profile)
+        adapter["public_proxy"] = True
+        files = install.render(profile)
+        policy = next(json.loads(x) for f, (x, _) in files.items() if f.name == "projection.json")
+        self.assertEqual(policy["origin"], origin)
+        for bad in (None, {}, dict(origin, file="/tmp/a"), dict(origin, name="../origin"),
+                    dict(origin, name=""), dict(origin, members=[]), dict(origin, members="host:80"),
+                    dict(origin, members=[False]), dict(origin, members=["host:80", "host:80"]),
+                    dict(origin, members=["http://service:80"]), dict(origin, members=["../host:80"]),
+                    dict(origin, members=["localhost:65533"]), dict(origin, members=["10.1.2.3:22"]),
+                    dict(origin, members=["10.0.0.257:80"]), dict(origin, members=["10.1.2.3:99999"])):
+            adapter["origin"] = bad
+            with self.subTest(origin=bad), self.assertRaises(install.InstallError):
+                install.validate(profile)
+        caddy = example("caddy")
+        caddy["adapter"]["origin"] = origin
+        with self.assertRaises(install.InstallError):
+            install.validate(caddy)
+
     def test_cannot_inject_other_units_or_enable_writes(self):
         profile = example("caddy")
         for field, value in [("user", "root"), ("name", "sshd"), ("name", "../tmp"),

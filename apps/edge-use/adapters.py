@@ -1,6 +1,7 @@
 """Narrow local gateway providers. Site paths and allowed targets never come from actions."""
 import contextlib
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -24,8 +25,204 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _nginx_directives(text):
+    """Parse only the block structure. Quoted arguments and comments cannot add directives."""
+    token = re.compile(r'''\s+|#[^\n]*|[{};]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:\${\w+}|\\.|[^\s;{}"'#\\])+''')
+    root, stack, args = [], [], []
+    block, pos = root, 0
+    while pos < len(text):
+        match = token.match(text, pos)
+        check(match is not None)
+        pos = match.end()
+        value = match[0]
+        if value.isspace() or value.startswith("#"):
+            continue
+        if value == "}":
+            check(stack and not args)
+            block = stack.pop()
+        elif value in (";", "{"):
+            check(args)
+            child = [] if value == "{" else None
+            block.append((args, child))
+            args = []
+            if child is not None:
+                check(len(stack) < 32)
+                stack.append(block)
+                block = child
+        else:
+            args.append(value[1:-1] if value[0] in "\"'" else value)
+    check(not args and not stack)
+    return root
+
+
+def _nginx_endpoint(value):
+    parts = re.fullmatch(r"([a-zA-Z0-9_.-]+|\[[a-fA-F0-9:]+\]):([0-9]{1,5})", value)
+    check(parts and 1 <= int(parts[2]) <= 65535 and int(parts[2]) not in (22, 65533))
+    if parts[1].startswith("[") or re.fullmatch(r"[0-9.]+", parts[1]):
+        ipaddress.ip_address(parts[1].strip("[]"))
+    return value
+
+
+def _name_match(host, name, masks=True):
+    """Rank literal names before the longest explicit leading wildcard. Never infer a default."""
+    name = name.lower()
+    if host == name or (masks and name == "." + host):
+        return len(host) + 1
+    if masks and name.startswith(("*.", ".")):
+        suffix = name.lstrip("*")
+        if host.endswith(suffix):
+            return len(suffix)
+    return 0
+
+
+def _map_target(host, table):
+    # Restrict mapping to literal server endpoints in a local map of $host.
+    # No includes, expression evaluation, or regex-based routing.
+    masks = any(d == ["hostnames"] for d, _ in table)
+    matches = []
+    for row, body in table:
+        if row == ["hostnames"]:
+            continue
+        check(body is None and len(row) == 2 and row[0] != "include" and not row[0].startswith("~"))
+        rank = _name_match(host, row[0], masks)
+        if rank or row[0] == "default":
+            matches.append((rank, row[1]))
+    check(matches)
+    rank, value = max(matches)
+    check(sum(i == rank for i, _ in matches) == 1 and "$" not in value)
+    return value
+
+
+def _nginx_proxy(host, value, pools, maps):
+    value = re.sub(r"\$(?:request_uri|\{request_uri\})$", "", value)
+
+    def resolve(m):
+        name = m[1] or m[2]
+        check(name in maps)
+        return _map_target(host, maps[name])
+
+    value = re.sub(r"\$(?:(\w+)|\{(\w+)\})", resolve, value)
+    match = re.fullmatch(r"https?://([^/?#]+)/?", value)
+    check(match)
+    target = match[1]
+    if target in pools:
+        check(re.fullmatch(r"[a-zA-Z0-9_.-]{1,200}", target) and ".." not in target)
+        members = []
+        for row, body in pools[target]:
+            check(row[0] != "include")
+            if row[0] == "server":
+                check(body is None and len(row) >= 2)
+                members.append(_nginx_endpoint(row[1]))
+        check(members)
+    else:
+        members = [_nginx_endpoint(target)]
+    if target.startswith("["):
+        target = "ipv6-" + digest(target.encode())[:24]
+    return target, members
+
+
+def _nginx_bind(row):
+    check(len(row) >= 2)
+    match = re.fullmatch(r"(?:(\*|[0-9.]+|\[[0-9a-fA-F:]+\]):)?([0-9]{1,5})", row[1])
+    check(match and 1 <= int(match[2]) <= 65535)
+    if match[1] and match[1] != "*":
+        ipaddress.ip_address(match[1].strip("[]"))
+    return int(match[2]), "https" if "ssl" in row[2:] else "http"
+
+
+def nginx_origin(config):
+    """One explicitly named source, with a local allowlist of possible members."""
+    if "origin" not in config:
+        return None
+    origin = config["origin"]
+    check(config.get("public_proxy") is True and isinstance(origin, dict)
+          and set(origin) == {"name", "members"})
+    name, members = origin["name"], origin["members"]
+    check(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", name)
+          and ".." not in name)
+    check(isinstance(members, list) and members)
+    for endpoint in members:
+        check(isinstance(endpoint, str) and len(endpoint) <= 260)
+        _nginx_endpoint(endpoint)
+        host, port = endpoint.rsplit(":", 1)
+        check(port == str(int(port)))
+        if not host.startswith("["):
+            check(all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                      for label in host.split(".")))
+    check(len(set(members)) == len(members))
+    return name, frozenset(members)
+
+
+def _nginx_public(text, hosts, origin=None):
+    """Read allowlisted vhosts, keeping credentials, redirects and unrelated targets out."""
+    check(isinstance(hosts, list) and hosts and all(
+        isinstance(h, str) and len(h) <= 200 and "." in h and all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in h.split(".")) for h in hosts))
+    root = _nginx_directives(text)
+    blocks = root + [d for args, body in root if args == ["http"] and body for d in body]
+    pools, maps, selected = {}, {}, {}
+    for args, body in blocks:
+        if args[0] == "upstream" and body is not None:
+            check(len(args) == 2 and args[1] not in pools)
+            pools[args[1]] = body
+        if args[:2] == ["map", "$host"] and body is not None:
+            check(len(args) == 3 and re.fullmatch(r"\$\w+", args[2]) and args[2][1:] not in maps)
+            maps[args[2][1:]] = body
+        if args != ["server"] or not body:
+            continue
+        names = [h for row, _ in body if row[0] == "server_name" for h in row[1:]]
+        for host in set(hosts):
+            rank = max((_name_match(host, name) for name in names), default=0)
+            if not rank:
+                continue
+            binds = {_nginx_bind(row) for row, _ in body if row[0] == "listen"}
+            check(len(binds) == 1)
+            entry = (host, *next(iter(binds)))
+            selected.setdefault(entry, []).append((rank, body))
+
+    routes, targets, listeners = {}, {}, set()
+    for (host, port, scheme), candidates in sorted(selected.items()):
+        best = max(rank for rank, _ in candidates)
+        choices = [body for rank, body in candidates if rank == best]
+        check(len(choices) == 1)
+        paths, backends = set(), set()
+        for location, children in choices[0]:
+            if location[0] != "location" or not children:
+                continue
+            for row, _ in children:
+                if row[0] != "proxy_pass":
+                    continue
+                check(len(location) == 2 or (len(location) == 3 and location[1] in ("=", "^~")))
+                check(re.fullmatch(r"/[a-zA-Z0-9._/-]*", location[-1]) and len(row) == 2)
+                target, members = _nginx_proxy(host, row[1], pools, maps)
+                if origin:
+                    # Keep route ownership stable across line changes. A single
+                    # origin must resolve identically on every selected path.
+                    target, allowed = origin
+                    check(allowed.issuperset(members))
+                check(targets.setdefault(target, members) == members)
+                backends.add(target)
+                paths.add(location[-1])
+        if not paths:
+            continue  # standalone HTTP redirects and certificate challenges
+        check(host not in routes)
+        listeners.add((port, scheme))
+        routes[host] = dict(host=host, protocol=scheme, port=port, path=", ".join(sorted(paths)),
+                            upstream=", ".join(sorted(backends)))
+    check(routes)
+    rows = [resource("route", name, spec, False) for name, spec in sorted(routes.items())]
+    rows.extend(resource("upstream", name, dict(members=v)) for name, v in sorted(targets.items()))
+    rows.extend(resource("listener", f"{s}-{p}", dict(port=p, protocol=s)) for p, s in sorted(listeners))
+    return rows, {}
+
+
 def nginx(text, config):
-    """Only project leaf virtual hosts from the native generated Nginx format."""
+    """Native generated Nginx by default. Existing public sites must opt in."""
+    check(type(config.get("public_proxy", False)) is bool)
+    origin = nginx_origin(config)
+    if config.get("public_proxy"):
+        return _nginx_public(text, config["hosts"], origin)
     check(text.startswith("# Managed by loom-devops-use\n"))
     pools = {}
     rows = []
@@ -42,11 +239,16 @@ def nginx(text, config):
         host = hosts[0]
         if host not in config.get("hosts", ()):
             continue
-        port = re.findall(r"(?m)^        listen (\d+)(?: ssl)?;$", body)
-        check(len(port) == 1)
-        tls = " ssl;" in body
+        directives = re.findall(r"(?m)^        listen (.*);$", body)
+        check(len(directives) == 1)
+        match = re.fullmatch(r"(?:(\d+(?:\.\d+){3}|\[[0-9a-fA-F:]+\]):)?(\d{1,5})( ssl)?", directives[0])
+        check(match is not None)
+        address, port, tls = match.groups()
+        if address:
+            ipaddress.ip_address(address.strip("[]"))
+        check(1 <= int(port) <= 65535)
         scheme = "https" if tls else "http"
-        listeners.add((port[0], scheme))
+        listeners.add((port, scheme))
         names = sorted(set(re.findall(r"proxy_pass https?://(pool_\w+)", body)))
         paths = re.findall(r"(?m)^        location (?:= |\^~ )?(/[a-zA-Z0-9._/-]*) \{$", body)
         if not names or not paths:
@@ -55,7 +257,7 @@ def nginx(text, config):
             check(name in pools)
             if not any(r["id"] == name for r in rows):
                 rows.append(resource("upstream", name, dict(members=pools[name])))
-        rows.append(resource("route", host, dict(host=host, protocol=scheme, port=int(port[0]),
+        rows.append(resource("route", host, dict(host=host, protocol=scheme, port=int(port),
                             path=", ".join(sorted(set(paths))), upstream=", ".join(names)), False))
     for port, scheme in sorted(listeners):
         rows.append(resource("listener", scheme+"-"+port, dict(port=int(port), protocol=scheme)))
@@ -65,6 +267,7 @@ def nginx(text, config):
 
 def caddy(text, config):
     """Pinned, named host handlers only. Never expose arbitrary directives or headers."""
+    check("origin" not in config)
     rows, spans = [], {}
     for index, entry in enumerate(config["handlers"], 1):
         matcher = entry["matcher"]
