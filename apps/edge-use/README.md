@@ -71,6 +71,17 @@ echo '{"revision":0}' | edge rollback
 
 同一投影中各域名、各路径的上游成员须一致。任一成员超出允许范围，或仅部分路径切换时，适配器拒绝投影。不同服务应使用各自的投影。省略 `origin` 时沿用 Nginx 中的地址或上游池名称。读取服务不切换线路、不重载 Nginx。
 
+### 受管单成员上游切换
+
+运维方可以单独启用 [Nginx 主机适配器](examples/nginx-switch.json) 的 `switch`。只读安装器拒绝这一字段。仅对受管的现有命名代理池开放，保留同一份站点文件中其他配置的原始字节。仓库的 OIApp 包和只读服务都不携带写入器。由管理员在独立的受信 Linux 服务中共同安装同版本 `nginx_switch.py` 和 `adapters.py`。沿用单次 Unix socket 协议，固定运行 `python3 -IB /受信目录/adapters.py /受信目录/站点.json`。适配器配置、程序及 Nginx 文件由管理员独占维护。socket 仅供专用 OIC 身份使用，持有该 socket 即能请求本机策略范围内的切换。不要向普通工作区、共享账户或网络暴露。
+
+需要 Linux pidfd、Python 3.10+、访问 Nginx 检查与进程信息的权限、站点目录原子替换权限和向指定 master 发 HUP 的权限。保留原网关和读取服务，先在隔离环境验收，再独立切换授权。OIC 继续使用 `{"socket":"/run/edge-use/目标.sock"}`。仅在对应 `allowed_callers` 中加入 `upstream` 类型、目标 `upstream/池名` 和全部 `route/域名` 的 keys 与 adopt 范围。owner 应与主机策略一致。
+
+- 仅支持 `sites-available` 一类独立文件中的单一上游、单个 IP:端口成员、HTTPS 443、精确域名及根路径 `proxy_pass http://池名;`。要求该监听器有其他明确的默认站点。策略的 `origin.name` 必须等于原池名。共享池、通配用途、动态目标、强制关停长连接的超时、其他待生效更改均需要人工复核。
+- 先 `inspect`，用 `preview(intent=adopt)` 接管池及引用它的全部路由并确认 `apply`。已接管的资源不重复提交。保存此时的修订号。用 `options(intent=upsert, kind=upstream)` 取得允许的成员，复制返回的完整 `spec`，只把 `members` 设为 `allowed_members` 里的一个地址组成的数组。向 `preview` 提交一个 `upstream` 资源，核对 `switch_ready` 和 `checked_hosts` 后再 `apply`。
+- 预检会访问两条回源和本地 HTTPS，要求每个只读健康路径返回 200 及非空响应。请同时检查真实公网业务。确认阶段再次核对完整配置、主进程、工作进程及修订。替换后先运行 `nginx -T` 验证全部文件，再用 HUP 平滑重载并等待新 worker，旧连接由 Nginx 自行排空。`diagnose` 可以再验本机链路。真实外部流量仍需单独观测。
+- 发布后校验失败时会在目标文件和 master 仍符合预期时尝试恢复。正常回退用 `rollback(revision=切换前修订号)` 预览，再确认 `apply`。两条线路都要保留且可通过探测。发生配置漂移、进程退出或线路中断时须现场复核，不能把计划重试当成自动容灾。操作前应独立备份站点配置。
+
 ## Linux 一键安装受限读取服务
 
 该步骤只安装网关侧的读取服务。已有服务账户、网关及 OIC 保留不动。由 OIC 单独运行四文件的应用包。部署时将本目录中经过校验的 `install_projection.py`、`adapters.py` 放在受信目录，参考 [Caddy 示例](examples/caddy.json) 或 [Nginx 示例](examples/nginx.json) 创建一份独立的本机配置。指定已存在的非 root Worker 账户、要读取的源文件及明确允许的主机名。读取服务名须为短小写前缀加 `-edge-adapter`。每个网关使用独立名称、socket 和状态目录。
@@ -120,3 +131,9 @@ python3 -B -m unittest discover -s apps/edge-use -v
 ```
 
 从仓库根目录执行。测试用临时网关、临时状态目录和单独的协议子进程，不连接生产实例。
+
+真实 Nginx 演练需要临时 Linux 容器或虚拟机，仅有启用的 lo 网卡，443 空闲，预装 Nginx、OpenSSL、Python 3.10+，以 root 运行。禁止挂载生产数据或共享宿主网络。测试自身会拒绝带额外网卡的环境。演练会生成临时证书、双回源和独立默认站点，校验原 master 不变、定向切换、两处长连接持续、默认站点保留、回退后字节一致。结束时关闭该测试实例。
+
+```sh
+EDGE_NGINX_INTEGRATION=1 python3 -B -m unittest discover -s apps/edge-use -p test_nginx_live.py -v
+```

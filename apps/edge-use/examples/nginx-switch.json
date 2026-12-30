@@ -1,0 +1,26 @@
+{
+  "driver": "nginx",
+  "public_proxy": true,
+  "file": "/etc/nginx/sites-available/apps",
+  "hosts": [
+    "app.example.org",
+    "api.example.org"
+  ],
+  "origin": {
+    "name": "apps_origin",
+    "members": [
+      "127.0.0.1:21001",
+      "10.1.0.2:18080"
+    ]
+  },
+  "switch": {
+    "owner": "site",
+    "binary": "/usr/sbin/nginx",
+    "main": "/etc/nginx/nginx.conf",
+    "pid": "/run/nginx.pid",
+    "probes": {
+      "app.example.org": "/health",
+      "api.example.org": "/health"
+    }
+  }
+}
