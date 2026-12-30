@@ -75,7 +75,7 @@ echo '{"revision":0}' | edge rollback
 
 运维方可以单独启用 [Nginx 主机适配器](examples/nginx-switch.json) 的 `switch`。只读安装器拒绝这一字段。仅对受管的现有命名代理池开放，保留同一份站点文件中其他配置的原始字节。仓库的 OIApp 包和只读服务都不携带写入器。由管理员在独立的受信 Linux 服务中共同安装同版本 `nginx_switch.py` 和 `adapters.py`。沿用单次 Unix socket 协议，固定运行 `python3 -IB /受信目录/adapters.py /受信目录/站点.json`。适配器配置、程序及 Nginx 文件由管理员独占维护。socket 仅供专用 OIC 身份使用，持有该 socket 即能请求本机策略范围内的切换。不要向普通工作区、共享账户或网络暴露。
 
-需要 Linux pidfd、Python 3.10+、访问 Nginx 检查与进程信息的权限、站点目录原子替换权限和向指定 master 发 HUP 的权限。保留原网关和读取服务，先在隔离环境验收，再独立切换授权。OIC 继续使用 `{"socket":"/run/edge-use/目标.sock"}`。仅在对应 `allowed_callers` 中加入 `upstream` 类型、目标 `upstream/池名` 和全部 `route/域名` 的 keys 与 adopt 范围。owner 应与主机策略一致。
+需要 Linux pidfd、Python 3.10+、支持 `-e stderr` 的 Nginx、访问 Nginx 检查与进程信息的权限、站点目录原子替换权限和向指定 master 发 HUP 的权限。写入器和目标进程必须在同一网络及 PID 命名空间中。保留原网关和读取服务，先在隔离环境验收，再独立切换授权。OIC 继续使用 `{"socket":"/run/edge-use/目标.sock"}`。仅在对应 `allowed_callers` 中加入 `upstream` 类型、目标 `upstream/池名` 和全部 `route/域名` 的 keys 与 adopt 范围。owner 应与主机策略一致。
 
 - 仅支持 `sites-available` 一类独立文件中的单一上游、单个 IP:端口成员、HTTPS 443、精确域名及根路径 `proxy_pass http://池名;`。要求该监听器有其他明确的默认站点。策略的 `origin.name` 必须等于原池名。共享池、通配用途、动态目标、强制关停长连接的超时、其他待生效更改均需要人工复核。
 - 先 `inspect`，用 `preview(intent=adopt)` 接管池及引用它的全部路由并确认 `apply`。已接管的资源不重复提交。保存此时的修订号。用 `options(intent=upsert, kind=upstream)` 取得允许的成员，复制返回的完整 `spec`，只把 `members` 设为 `allowed_members` 里的一个地址组成的数组。向 `preview` 提交一个 `upstream` 资源，核对 `switch_ready` 和 `checked_hosts` 后再 `apply`。
@@ -132,8 +132,28 @@ python3 -B -m unittest discover -s apps/edge-use -v
 
 从仓库根目录执行。测试用临时网关、临时状态目录和单独的协议子进程，不连接生产实例。
 
-真实 Nginx 演练需要临时 Linux 容器或虚拟机，仅有启用的 lo 网卡，443 空闲，预装 Nginx、OpenSSL、Python 3.10+，以 root 运行。禁止挂载生产数据或共享宿主网络。测试自身会拒绝带额外网卡的环境。演练会生成临时证书、双回源和独立默认站点，校验原 master 不变、定向切换、两处长连接持续、默认站点保留、回退后字节一致。结束时关闭该测试实例。
+### Linux runner 隔离验收
 
-```sh
-EDGE_NGINX_INTEGRATION=1 python3 -B -m unittest discover -s apps/edge-use -p test_nginx_live.py -v
+从已经核准的 GitHub CI checkout 根目录运行，使用可信固定提交。只需要 `apps/edge-use/` 下的 `adapters.py`、`gateway.py`、`nginx_switch.py`、`test_nginx_switch.py` 和 `test_nginx_live.py`。预装 Git、Bash、tar、util-linux、iproute2、支持 HTTPS 和 `-e stderr` 的 Nginx、OpenSSL、Python 3.10+ 标准库。runner 须允许 sudo 和创建命名空间。不下载运行文件、不读取生产站点配置。
+
+下面的 Bash 命令将固定版本的五个文件传入独立挂载、网络和 PID 命名空间。只启用 lo，本机 443 与宿主机的监听互不影响。临时证书、日志、锁、PID、缓存与配置都在私有 tmpfs 内。若隔离失败，命令会退出，不应去掉 `unshare` 后在共享宿主机直接执行。
+
+```bash
+set -euo pipefail
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+git archive --format=tar "$GITHUB_SHA" -- apps/edge-use/{adapters,gateway,nginx_switch,test_nginx_switch,test_nginx_live}.py |
+  sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/tmp TMPDIR=/tmp LC_ALL=C.UTF-8 \
+    unshare --mount --propagation private --net --pid --fork --kill-child --mount-proc \
+    /bin/sh -euc '
+      umask 077
+      mount -t tmpfs -o size=64m,nosuid,nodev,noexec,mode=0700 tmpfs /tmp
+      cd /tmp
+      tar -xf - --no-same-owner --no-same-permissions
+      cd apps/edge-use
+      ip link set dev lo up
+      export EDGE_NGINX_INTEGRATION=1
+      exec python3 -IB -m unittest discover -s . -p test_nginx_live.py -v
+    '
 ```
+
+预期仅运行一项真实测试，无跳过。检查主进程保持不变、两处长连接持续、默认站点不变、定向切换、按修订恢复及模拟 HTTP 503 后自动恢复。测试只关闭自己启动的前台子进程，命名空间退出后临时文件和监听全部撤销。

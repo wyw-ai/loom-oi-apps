@@ -68,6 +68,7 @@ def request(host, path):
                 yield stream
 
 
+@contextlib.contextmanager
 def serve(root, cfg):
     """Create only isolated fixtures and an explicit default virtual host."""
     policy = cfg["switch"]
@@ -79,11 +80,18 @@ def serve(root, cfg):
                     "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
     main = Path(policy["main"])
     main.write_text(f"""
+daemon off;
 pid {policy["pid"]};
+lock_file {root}/nginx.lock;
 worker_processes 1;
 error_log {root}/nginx.log;
 events {{}}
 http {{
+    client_body_temp_path {root}/client_body;
+    proxy_temp_path {root}/proxy;
+    fastcgi_temp_path {root}/fastcgi;
+    scgi_temp_path {root}/scgi;
+    uwsgi_temp_path {root}/uwsgi;
     ssl_certificate {cert};
     ssl_certificate_key {key};
     access_log off;
@@ -100,8 +108,35 @@ http {{
     # The default SSL port must be unused in this isolated namespace.
     with socket.socket() as listener:
         listener.bind(("0.0.0.0", 443))
-    subprocess.run([policy["binary"], "-c", str(main)], check=True, timeout=6)
-    return cert
+    # Keep ownership of the foreground process. A PID file is an assertion,
+    # never a signal destination. Reap this child even when startup fails.
+    proc = subprocess.Popen([policy["binary"], "-c", str(main), "-e", "stderr"],
+                            stdin=subprocess.DEVNULL)
+    try:
+        pid = Path(policy["pid"])
+        for _ in range(80):
+            if proc.poll() is not None:
+                raise RuntimeError("fixture failed to start")
+            try:
+                master, _ = ng._identity(Path(policy["binary"]), main, pid)
+            except (FileNotFoundError, ValueError):
+                pass
+            else:
+                if master[0] == proc.pid:
+                    break
+            time.sleep(.05)
+        else:
+            raise RuntimeError("fixture did not become ready")
+        yield cert, proc.pid
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGQUIT)
+        try:
+            proc.wait(timeout=6)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+            raise
 
 
 @unittest.skipUnless(os.getenv("EDGE_NGINX_INTEGRATION") == "1", "requires isolated Linux loopback only")
@@ -121,10 +156,8 @@ class LiveSwitch(Ledger, unittest.TestCase):
             source = source.replace(b"proxy_pass", b"proxy_set_header X-Probe-Scope controlled; proxy_pass")
             self.path.write_bytes(source)
             policy = ng.Switch(cfg)
-            cert = serve(root, cfg)
-            master = int(policy.pid.read_text())
-            with patch.dict(os.environ, SSL_CERT_FILE=str(cert)):
-                try:
+            with serve(root, cfg) as (cert, master):
+                with patch.dict(os.environ, SSL_CERT_FILE=str(cert)):
                     self.assertGreater(master, 1)
                     self.assertTrue(os.path.samefile(f"/proc/{master}/exe", policy.binary))
                     self.adopt()
@@ -162,11 +195,4 @@ class LiveSwitch(Ledger, unittest.TestCase):
                             while line == b"old\n":
                                 line = held.readline()
                             self.assertEqual(line, b"old-restored\n")
-                finally:
-                    if master > 1 and os.path.samefile(f"/proc/{master}/exe", policy.binary):
-                        os.kill(master, signal.SIGQUIT)
-                        for _ in range(50):
-                            if not policy.pid.exists():
-                                break
-                            time.sleep(.1)
-                        self.assertFalse(policy.pid.exists())
+            self.assertFalse(policy.pid.exists())

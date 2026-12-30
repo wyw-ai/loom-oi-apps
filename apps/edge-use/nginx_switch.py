@@ -145,8 +145,10 @@ def _identity(binary, main, pidfile):
     check(pid > 1)
     proc = Path("/proc") / str(pid)
     check(os.path.samefile(proc / "exe", binary))
+    check(all(os.path.samefile(proc / "ns" / ns, Path("/proc/self/ns") / ns)
+              for ns in ("net", "pid")))
     title = (proc / "cmdline").read_bytes().rstrip(b"\0").decode()
-    match = re.fullmatch(r"nginx: master process (?:/[^ ]*/)?nginx(?: -c ([^ ]+))?"
+    match = re.fullmatch(r"nginx: master process (?:/[^ ]*/)?nginx(?: -c ([^ ]+))?(?: -e stderr)?"
                          r"(?: -g daemon on; master_process on;)?", title)
     check(match and (match[1] or "/etc/nginx/nginx.conf") == str(main))
     workers = []
@@ -263,7 +265,9 @@ class Switch:
         self.policy_stamp = digest(json.dumps(config, sort_keys=True).encode())
 
     def _dump(self):
-        run = subprocess.run([self.binary, "-T", "-c", self.main], capture_output=True,
+        # Nginx opens its compiled-in error log even before parsing -c. Never
+        # write that log during validation, particularly on shared hosts.
+        run = subprocess.run([self.binary, "-T", "-c", self.main, "-e", "stderr"], capture_output=True,
                              stdin=subprocess.DEVNULL, check=True, timeout=6)
         check(not re.search(rb"\[(?:alert|emerg|warn|crit|error)\]", run.stderr))
         files = _files(run.stdout)
