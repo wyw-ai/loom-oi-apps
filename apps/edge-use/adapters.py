@@ -319,7 +319,13 @@ class Adapter:
         check(len(data) <= 8 << 20)
         rows, spans = {"caddy": caddy, "nginx": nginx}[self.cfg["driver"]](data.decode(), self.cfg)
         check(len({(r["kind"],r["id"]) for r in rows}) == len(rows))
-        return dict(fingerprint=digest(data), resources=rows), data, spans
+        fingerprint = digest(data)
+        if "switch" in self.cfg:
+            # The host-side writer must be installed separately. Neither the
+            # OIApp package nor the projection installer grants this ability.
+            from nginx_switch import Switch
+            fingerprint = Switch(self.cfg).project(rows, data)
+        return dict(fingerprint=fingerprint, resources=rows), data, spans
 
     def inspect(self):
         if "socket" in self.cfg:
@@ -341,7 +347,9 @@ class Adapter:
         changed = [k for k in original if original[k] != new[k]]
         if not changed:
             return dict(ok=True, traffic_changed=False)
-        # Only explicitly delegated Caddy upstream selections may alter live bytes.
+        if self.cfg["driver"] == "nginx" and "switch" in self.cfg:
+            from nginx_switch import Switch
+            return Switch(self.cfg).change(before, after, data, changed, write)
         # Nginx-generated pools stay with the native release writer.
         check(self.cfg["driver"] == "caddy" and len(changed) == 1)
         kind, key = changed[0]
@@ -404,10 +412,23 @@ class Adapter:
     def validate(self,before,after):
         return self._change(before, after, False)
 
+    def verify_switch(self, observed):
+        if "socket" in self.cfg:
+            return self._rpc("verify_switch", observed=observed)
+        check("switch" in self.cfg)
+        from nginx_switch import Switch
+        view = self.inspect()
+        check(view["fingerprint"] == observed["fingerprint"])
+        return Switch(self.cfg).verify(view)
+
     def diagnose(self):
         if "socket" in self.cfg:
             return self._rpc("diagnose")
         snapshot = self.inspect()
+        if "switch" in self.cfg:
+            check_result = self.verify_switch(snapshot)
+            return dict(driver="nginx", readable=True, fingerprint=snapshot["fingerprint"],
+                        traffic_verified=False, local_probe="passed", checked_hosts=check_result["checked_hosts"])
         return dict(driver=self.cfg["driver"], readable=True, fingerprint=snapshot["fingerprint"],
                     traffic_verified=False)
 
@@ -421,12 +442,16 @@ def serve(config):
         req = json.loads(sys.stdin.buffer.readline(2**20))
         engine = Adapter(config)
         op = req["action"]
-        check(op in ("inspect","validate","apply","diagnose"))
-        result = getattr(engine,op)(*([req["before"],req["after"]] if op in ("validate","apply") else []))
+        check(op in ("inspect","validate","apply","diagnose","verify_switch"))
+        if op == "verify_switch":
+            result = engine.verify_switch(req["observed"])
+        else:
+            result = getattr(engine,op)(*([req["before"],req["after"]] if op in ("validate","apply") else []))
         print(json.dumps(dict(ok=True,data=result)), flush=True)
     except Exception:
         print('{"ok":false}', flush=True)
 
 
 if __name__=="__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     serve(json.loads(Path(sys.argv[1]).read_bytes()))

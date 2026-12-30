@@ -103,6 +103,15 @@ def allowed(grant, name, old, intent):
     return intent == "upsert"
 
 
+def switch_scope(grant, item, inventory):
+    """A shared origin cannot be switched through a grant for only one route."""
+    if not item or item["kind"] != "upstream" or "allowed_members" not in item["spec"]:
+        return True
+    routes = ["route/" + host for host in item["spec"].get("routes", [])]
+    return bool(routes) and all(visible(grant, k) and inventory.get(k, {}).get("owner") == grant["owner"]
+                                for k in routes)
+
+
 def change(grant, intent, snapshot, requested):
     require(intent in INTENTS)
     require(isinstance(requested, list) and 0 < len(requested) <= 256)
@@ -318,7 +327,8 @@ class Gateway:
                                      (actor,)).fetchone()
                 return dict(common, resources=scoped, history=history(db, grant),
                             pending=pending[0] if pending else None)
-            items = [r for r in scoped if allowed(grant, key(r), r, intent)]
+            items = [r for r in scoped if allowed(grant, key(r), r, intent)
+                     and (intent != "upsert" or switch_scope(grant, r, now))]
             return dict(common, intent=intent, items=items)
         if action in {"traffic", "diagnose"}:
             if not self.adapter:
@@ -340,8 +350,20 @@ class Gateway:
         check_delta(grant, delta)
         if intent not in {"adopt", "release"}:
             require(not drift.keys() & delta.keys(), "resource_drift")
+            for old, new in delta.values():
+                if old and new and old["spec"] != new["spec"]:
+                    require(switch_scope(grant, old, now), "ownership_conflict")
+                    if old["kind"] == "upstream" and "allowed_members" in old["spec"]:
+                        require(not any("route/" + host in drift for host in old["spec"]["routes"]),
+                                "resource_drift")
         target = dict(live, resources=[after[k] for k in sorted(after)])
-        validation = self._validate(live, target)
+        try:
+            validation = self._validate(live, target)
+        except (ValueError, OSError) as exc:
+            if any(a and a["kind"] == "upstream" and "allowed_members" in a["spec"]
+                   for a, _ in delta.values()):
+                raise Rejected("switch_preflight_failed") from exc
+            raise
         expires = int(time.time()) + PLAN_SECONDS
         ref = "plan-" + secrets.token_hex(16)
         plan = dict(revision=revision, intent=intent, before=live, after=target)
@@ -406,6 +428,15 @@ class Gateway:
                 observed = self._snapshot(saved)
             else:
                 observed = dict(after, fingerprint=digest(after["resources"])) if requires_write else before
+        elif self.adapter and requires_write and physically_equal(observed, after) and any(
+                a and a["kind"] == "upstream" and "allowed_members" in a["spec"]
+                for a, _ in delta.values()):
+            # A pending operation may have been interrupted after replacing the
+            # file. Bytes alone do not verify that Nginx loaded the new origin.
+            try:
+                check_adapter(self.adapter.verify_switch(observed))
+            except Exception:
+                return self._fail(db, receipt, "site_changed")
         if self.adapter and (not physically_equal(observed, after)
                              or not requires_write and observed != before):
             return self._fail(db, receipt, "site_changed")

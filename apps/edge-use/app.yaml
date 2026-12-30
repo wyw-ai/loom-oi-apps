@@ -76,7 +76,7 @@
       }
     },
     "preview": {
-      "description": "预览同一意图下的一组明确资源。归属来自本地授权。adopt 和 release 只改变归属，不重载网关。修改配置先核对差异。",
+      "description": "预览同一意图下的一组明确资源。adopt 和 release 只改变归属，不重载网关。若 options 返回可切换的 upstream，先核对全部关联路由归属，upsert 时只将 spec.members 改为 allowed_members 中的单个目标，保留其他字段。",
       "input_schema": {
         "type": "object",
         "properties": {

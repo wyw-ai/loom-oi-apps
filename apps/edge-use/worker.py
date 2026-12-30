@@ -22,6 +22,7 @@ HINTS = {
     "operation_pending": "此前的操作尚未完成，请复核原操作。",
     "site_changed": "现场与预期不符，请求管理员核对后再变更。",
     "adapter_rejected": "配置适配器未批准此变更，检查当前网关的支持范围。",
+    "switch_preflight_failed": "回源切换预检未通过。核对单成员候选、关联路由归属、两条线路及本机 HTTPS 探针，检查是否有待生效的 Nginx 配置。",
     "confirmation_required": "确认预览内容后才可提交。",
 }
 
