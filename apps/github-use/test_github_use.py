@@ -293,16 +293,21 @@ class Read(Fixture):
         with self.assertRaisesRegex(github.Failure, "UNAVAILABLE"):
             self.call("release_asset", dict(REF, artifact=asset["name"]))
 
-    def test_server_release_binary_is_bound_to_official_repository(self):
-        for repo, name in github.SERVER_BINARY.items():
-            data = dict(repository=repo, commit=SHA, artifact=name)
-            asset = dict(id=7, name=name, size=3, state="uploaded")
-            release = dict(tag_name="loom-ci-" + SHA, draft=False, assets=[asset])
-            self.https.side_effect = [dict(PROJECT, full_name=repo), release, dict(sha=SHA), b"ELF"]
-            self.assertEqual(github.Reader().read("release_asset", data).body, b"ELF")
-            for other in (set(github.SERVER_BINARY) - {repo}) | {"other/loom-oi"}:
-                with self.assertRaisesRegex(github.Failure, "BAD_REQUEST"):
-                    github.validate("release_asset", dict(data, repository=other))
+    def test_release_assets_are_bound_to_the_official_repository(self):
+        expected = {
+            "wyw-ai/loom-oi": {"ois", "oic", "oic-source.json", "oic-SHA256SUMS"},
+            "wyw-ai/loom-remote-agent": {"loom-harness"},
+        }
+        for repo, names in expected.items():
+            for name in names:
+                data = dict(repository=repo, commit=SHA, artifact=name)
+                asset = dict(id=7, name=name, size=3, state="uploaded")
+                release = dict(tag_name="loom-ci-" + SHA, draft=False, assets=[asset])
+                self.https.side_effect = [dict(PROJECT, full_name=repo), release, dict(sha=SHA), b"ELF"]
+                self.assertEqual(github.Reader().read("release_asset", data).body, b"ELF")
+                for other in (set(expected) - {repo}) | {"other/loom-oi"}:
+                    with self.assertRaisesRegex(github.Failure, "BAD_REQUEST"):
+                        github.validate("release_asset", dict(data, repository=other))
 
     def test_worker_oi_process(self):
         port = self.server()

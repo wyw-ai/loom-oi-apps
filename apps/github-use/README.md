@@ -86,7 +86,7 @@ python -c "import pathlib,secrets; [pathlib.Path(n+'.key').open('x').write(secre
 | resolve | `{"repository":"owner/repo","ref":"HEAD"}` | repository、commit、private |
 | archive | `{"repository":"owner/repo","commit":"<40hex>"}` | GitHub 源码 zip 原始字节 |
 | artifact | 同上，加 workflow 文件名和 artifact 名称 | 同一仓库、提交、工作流成功 push 的未过期 zip。响应头 `X-GitHub-Run-Id` |
-| release_asset | 同 archive，加 artifact 文件名 | 标签 `loom-ci-<40hex>` 中的资产原始字节 |
+| release_asset | 同 archive，加 artifact 文件名 | 标签 `loom-ci-<40hex>` 中的资产原始字节。`wyw-ai/loom-oi` 的 `ois` 与 `oic` 同属一个 Release，客户端对应 `oic-source.json` 与 `oic-SHA256SUMS`，服务端对应 `source.json` 与 `SHA256SUMS` |
 
 `repositories` 填确切的 `owner/repo` 列表。只有个人主体允许 `["*"]`，上限仍为 GitHub 当前可见范围。每个密钥是 32 至 128 位随机 ASCII 字符，只含字母、数字、下划线和连字符。主密钥、附属密钥和各主体的密钥须各不相同。三个角色都受上面 actions 限制。
 

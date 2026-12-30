@@ -18,7 +18,10 @@ DOWNLOADS = {"archive", "artifact", "release_asset"}
 ACCOUNT = {"status", "login", "poll", "logout"}
 RELEASE_FILES = {"source.json", "SHA256SUMS", "bootstrap.json", "bootstrap-SHA256SUMS",
                  "manager.zip", "loom-devops-base.zip", "devops-host-linux-amd64.zip"}
-SERVER_BINARY = {"wyw-ai/loom-oi": "ois", "wyw-ai/loom-remote-agent": "loom-harness"}
+PROJECT_RELEASE_FILES = {
+    "wyw-ai/loom-oi": {"ois", "oic", "oic-source.json", "oic-SHA256SUMS"},
+    "wyw-ai/loom-remote-agent": {"loom-harness"},
+}
 LIMIT = 64 << 20
 API_HOST = "api.github.com"
 JSON_MIME = "application/vnd.github+json"
@@ -100,7 +103,7 @@ def validate(action, data):
                 fields.add("artifact")
                 name = data.get("artifact")
                 require(isinstance(name, str) and (name in RELEASE_FILES
-                        or name == SERVER_BINARY.get(repository(data["repository"]))))
+                        or name in PROJECT_RELEASE_FILES.get(repository(data["repository"]), ())))
             require(set(data) == fields)
 
 
