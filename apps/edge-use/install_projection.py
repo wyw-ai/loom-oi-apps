@@ -60,7 +60,8 @@ def validate(profile):
                 port = int(endpoint.split(":")[-1])
                 check(1 <= port <= 65535 and port not in (22, 65533))
     else:
-        check(adapter["driver"] == "nginx" and set(adapter) == {"driver", "file", "hosts"})
+        check(adapter["driver"] == "nginx" and set(adapter) - {"public_proxy"} == {"driver", "file", "hosts"})
+        check(type(adapter.get("public_proxy", False)) is bool)
         check(isinstance(adapter["hosts"], list) and adapter["hosts"] and
               all(re.fullmatch(r"[a-z0-9.-]+", h) for h in adapter["hosts"]))
 

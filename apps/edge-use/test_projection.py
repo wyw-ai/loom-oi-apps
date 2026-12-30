@@ -69,6 +69,121 @@ https:// {
             gw.invoke(self.grant, "preview", dict(
                 intent="adopt", resources=[dict(kind="listener", id="https-443")]))
 
+    def test_nginx_explicit_bind(self):
+        from adapters import nginx
+        raw = """# Managed by loom-devops-use
+    upstream pool_server {
+        server internal:80 weight=1;
+    }
+    server {
+        listen ADDRESS;
+        server_name internal.example;
+        location / {
+            proxy_pass http://pool_server;
+        }
+    }
+"""
+        def project(bind):
+            return nginx(raw.replace("ADDRESS", bind), {"hosts": ["internal.example"]})[0]
+        for bind, protocol in (("192.0.2.15:8123", "http"), ("[::1]:8123 ssl", "https")):
+            route, = [r for r in project(bind) if r["kind"] == "route"]
+            self.assertEqual(route["spec"]["port"], 8123)
+            self.assertEqual(route["spec"]["protocol"], protocol)
+        for invalid in ("999.0.2.15:8080", "example:8080", "0", "65536",
+                        "8080;\n        listen 192.0.2.15:8081"):
+            with self.assertRaises(ValueError):
+                project(invalid)
+
+    def test_public_nginx_sslvhosts_projection(self):
+        raw = """# deliberately no native generator marker
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+server {
+    listen 80; listen [::]:80;
+    server_name first.example.org second.example.org;
+    return 301 https://$host$request_uri;
+}
+server {
+    listen 0.0.0.0:443 ssl http2; listen [::]:443 ssl default_server;
+    server_name first.example.org legacy.example.org
+                second.example.org;
+    ssl_certificate_key /srv/private/key.pem;
+    location / {
+        # proxy_pass http://other.internal:8070;
+        proxy_set_header X-Private "proxy_pass http://other.internal:8070; }";
+        proxy_pass http://127.0.0.1:21001;
+    }
+}
+server { listen 443 ssl; server_name other.example.org; location / { proxy_pass http://ignored:8000; } }
+"""
+        policy = dict(driver="nginx", public_proxy=True, hosts=[
+            "second.example.org", "first.example.org", "missing.example.org"])
+        gw = self.current(raw, **policy)
+        view = gw.invoke(self.grant, "inspect", {})
+        for secret in ("key.pem", "ignored", "legacy", "missing", "other.internal", "other.example.org"):
+            self.assertNotIn(secret, str(view))
+        rows = {(r["kind"], r["id"]): r for r in view["resources"]}
+        self.assertEqual(set(rows), {("listener", "https-443"), ("upstream", "127.0.0.1:21001"),
+                                     ("route", "first.example.org"), ("route", "second.example.org")})
+        self.assertTrue(all(r["protected"] == (r["kind"] != "route") for r in rows.values()))
+        self.assertEqual(rows["route", "first.example.org"]["spec"], dict(
+            host="first.example.org", path="/", protocol="https", port=443, upstream="127.0.0.1:21001"))
+        self.grant["adopt"] = ["route/first.example.org"]
+        self.adopt(gw, "first.example.org")
+        self.assertEqual(self.path.read_bytes(), raw.encode())
+        self.path.write_bytes(raw.replace("127.0.0.1:21001", "10.0.2.17:8000").encode())
+        updated = gw.invoke(self.grant, "inspect", dict(kind="route", id="first.example.org"))
+        route, = updated["resources"]
+        self.assertEqual(route["owner"], "site")
+        self.assertEqual(route["spec"]["upstream"], "10.0.2.17:8000")
+        self.assertIn("route/first.example.org", updated["drift"])
+
+    def test_public_nginx_host_map_named_pool_and_exact_precedence(self):
+        from adapters import nginx
+        raw = """http {
+    map $host $destination {
+        hostnames;
+        default catchall:12345;
+        one.example.org my_pool;
+        *.example.org internal:8080;
+    }
+    upstream my_pool { server 10.1.0.1:2345 weight=1; server 10.1.0.2:2345 backup; }
+    upstream legacy { server legacy:10001; }
+    server { listen 443 ssl; server_name *.example.org;
+        location ^~ / { proxy_pass http://${destination}$request_uri; } }
+    server { listen 443 ssl; server_name two.example.org;
+        location / { proxy_pass http://localhost:8088/; } }
+}"""
+        hosts = ["one.example.org", "two.example.org", "three.example.org", "example.org", "elsewhere.org"]
+        rows, spans = nginx(raw, dict(public_proxy=True, hosts=hosts))
+        self.assertEqual(spans, {})
+        self.assertNotIn("legacy", str(rows))
+        self.assertNotIn("catchall", str(rows))
+        self.assertEqual({r["id"]: r["spec"]["upstream"] for r in rows if r["kind"] == "route"}, {
+            "one.example.org": "my_pool", "two.example.org": "localhost:8088",
+            "three.example.org": "internal:8080"})
+        self.assertEqual(next(r["spec"] for r in rows if r["id"] == "my_pool"),
+                         {"members": ["10.1.0.1:2345", "10.1.0.2:2345"]})
+
+    def test_public_nginx_requires_explicit_unambiguous_target(self):
+        from adapters import nginx
+        raw = """server { listen 443 ssl; server_name one.example.org;
+    location / { proxy_pass http://127.0.0.1:8000; } }"""
+        config = dict(hosts=["one.example.org"], public_proxy=True)
+        for opts in (dict(hosts=config["hosts"]), dict(config, public_proxy="true"),
+                     dict(config, hosts=["one"]), dict(config, hosts=["*.example.org"])):
+            with self.assertRaises(ValueError):
+                nginx(raw, opts)
+        for candidate in [raw + raw, raw[:-1], raw.replace("one.example.org", "_"),
+                          raw.replace("one.example.org", "one.example.org.legacy"),
+                          raw.replace("one.example.org", "~.*"),
+                          raw.replace("127.0.0.1:8000", "$unresolved"),
+                          raw.replace("127.0.0.1:8000", "127.0.0.1:65533"),
+                          raw.replace("127.0.0.1:8000", "username:password@host.example:8000"),
+                          raw.replace("443 ssl", "999.0.0.1:443 ssl"),
+                          'map $host $dest { include /etc/other; }' + raw.replace("127.0.0.1:8000", "$dest")]:
+            with self.assertRaises(ValueError):
+                nginx(candidate, config)
+
     def test_nginx_generator_keeps_ownership_of_pool(self):
         raw = """# Managed by loom-devops-use
 http {
