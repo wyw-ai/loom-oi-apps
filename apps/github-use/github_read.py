@@ -19,6 +19,7 @@ ACCOUNT = {"status", "login", "poll", "logout"}
 RELEASE_FILES = {"source.json", "SHA256SUMS", "bootstrap.json", "bootstrap-SHA256SUMS",
                  "manager.zip", "loom-devops-base.zip", "devops-host-linux-amd64.zip"}
 PROJECT_RELEASE_FILES = {
+    "wyw-ai/loom-chat": {"chat-server.zip"},
     "wyw-ai/loom-oi": {"ois", "oic", "oic-source.json", "oic-SHA256SUMS"},
     "wyw-ai/loom-remote-agent": {"loom-harness"},
 }
