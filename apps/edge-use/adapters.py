@@ -130,7 +130,30 @@ def _nginx_bind(row):
     return int(match[2]), "https" if "ssl" in row[2:] else "http"
 
 
-def _nginx_public(text, hosts):
+def nginx_origin(config):
+    """One explicitly named source, with a local allowlist of possible members."""
+    if "origin" not in config:
+        return None
+    origin = config["origin"]
+    check(config.get("public_proxy") is True and isinstance(origin, dict)
+          and set(origin) == {"name", "members"})
+    name, members = origin["name"], origin["members"]
+    check(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}", name)
+          and ".." not in name)
+    check(isinstance(members, list) and members)
+    for endpoint in members:
+        check(isinstance(endpoint, str) and len(endpoint) <= 260)
+        _nginx_endpoint(endpoint)
+        host, port = endpoint.rsplit(":", 1)
+        check(port == str(int(port)))
+        if not host.startswith("["):
+            check(all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                      for label in host.split(".")))
+    check(len(set(members)) == len(members))
+    return name, frozenset(members)
+
+
+def _nginx_public(text, hosts, origin=None):
     """Read allowlisted vhosts, keeping credentials, redirects and unrelated targets out."""
     check(isinstance(hosts, list) and hosts and all(
         isinstance(h, str) and len(h) <= 200 and "." in h and all(
@@ -173,6 +196,11 @@ def _nginx_public(text, hosts):
                 check(len(location) == 2 or (len(location) == 3 and location[1] in ("=", "^~")))
                 check(re.fullmatch(r"/[a-zA-Z0-9._/-]*", location[-1]) and len(row) == 2)
                 target, members = _nginx_proxy(host, row[1], pools, maps)
+                if origin:
+                    # Keep route ownership stable across line changes. A single
+                    # origin must resolve identically on every selected path.
+                    target, allowed = origin
+                    check(allowed.issuperset(members))
                 check(targets.setdefault(target, members) == members)
                 backends.add(target)
                 paths.add(location[-1])
@@ -192,8 +220,9 @@ def _nginx_public(text, hosts):
 def nginx(text, config):
     """Native generated Nginx by default. Existing public sites must opt in."""
     check(type(config.get("public_proxy", False)) is bool)
+    origin = nginx_origin(config)
     if config.get("public_proxy"):
-        return _nginx_public(text, config["hosts"])
+        return _nginx_public(text, config["hosts"], origin)
     check(text.startswith("# Managed by loom-devops-use\n"))
     pools = {}
     rows = []
@@ -238,6 +267,7 @@ def nginx(text, config):
 
 def caddy(text, config):
     """Pinned, named host handlers only. Never expose arbitrary directives or headers."""
+    check("origin" not in config)
     rows, spans = [], {}
     for index, entry in enumerate(config["handlers"], 1):
         matcher = entry["matcher"]

@@ -164,6 +164,64 @@ server { listen 443 ssl; server_name other.example.org; location / { proxy_pass 
         self.assertEqual(next(r["spec"] for r in rows if r["id"] == "my_pool"),
                          {"members": ["10.1.0.1:2345", "10.1.0.2:2345"]})
 
+    def test_public_origin_keeps_route_ownership_when_switching_and_reverting(self):
+        host = "one.example.org"
+        frp, vpn = "127.0.0.1:21001", "10.1.0.2:18080"
+        policy = dict(driver="nginx", public_proxy=True, hosts=[host],
+                      origin=dict(name="site-origin", members=[frp, vpn]))
+        before = ("server { listen 443 ssl; server_name one.example.org;"
+                  " location / { proxy_pass http://" + frp + "; } }")
+        # Other hosts continue to use their own targets outside the projection.
+        after = ("map $host $backend { default other:12345; one.example.org " + vpn + "; }\n"
+                 + before.replace(host, "*.example.org").replace(frp, "$backend"))
+        self.grant.update(kinds=["route"], keys=["route/" + host])
+        gw = self.current(before, **policy)
+        self.adopt(gw, host)
+        original = gw.invoke(self.grant, "inspect", {})
+        release = gw.invoke(self.grant, "preview", dict(
+            intent="release", resources=[dict(kind="route", id=host)]))
+        self.path.write_bytes(after.encode())
+        with self.assertRaisesRegex(Rejected, "stale_plan"):
+            gw.invoke(self.grant, "apply", dict(plan_ref=release["plan_ref"], confirm=True))
+        for text, actual, changed in [(after, vpn, True), (before, frp, False)]:
+            self.path.write_bytes(text.encode())
+            view = Gateway(self.config).invoke(self.grant, "inspect", {})
+            self.assertEqual(view["drift"], [])
+            self.assertEqual(view["resources"], original["resources"])
+            self.assertEqual(view["revision"], original["revision"])
+            self.assertEqual(view["fingerprint"] != original["fingerprint"], changed)
+            route, = view["resources"]
+            self.assertEqual(route["owner"], "site")
+            self.assertEqual(route["spec"]["upstream"], "site-origin")
+            self.assertNotIn(actual, str(view))
+            full = gw.invoke(dict(owner="admin", actions=["inspect"]), "inspect", {})
+            upstream, = [r for r in full["resources"] if r["kind"] == "upstream"]
+            self.assertTrue(upstream["protected"])
+            self.assertEqual(upstream["id"], "site-origin")
+            self.assertEqual(upstream["spec"]["members"], [actual])
+            self.assertEqual(full["drift"], ["upstream/site-origin"] if changed else [])
+
+    def test_public_origin_validates_all_projected_members_and_paths(self):
+        from adapters import nginx
+        raw = """upstream primary { server 127.0.0.1:8000; server 10.0.0.1:9000 backup; }
+server { listen 443 ssl; server_name one.example.org;
+    location / { proxy_pass http://primary; } }"""
+        origin = dict(name="origin", members=["127.0.0.1:8000", "10.0.0.1:9000"])
+        cfg = dict(hosts=["one.example.org"], public_proxy=True, origin=origin)
+        rows, _ = nginx(raw, cfg)
+        self.assertEqual(next(r["spec"]["members"] for r in rows if r["kind"] == "upstream"),
+                         origin["members"])
+        for bad in (raw.replace("10.0.0.1", "10.0.0.2"),
+                    raw.replace("primary;", "other:8080;"),
+                    raw[:-1] + "location /ts { proxy_pass http://other:8443; } }",
+                    raw[:-1] + "location /alt { proxy_pass http://127.0.0.1:8000; } }"):
+            with self.subTest(config=bad), self.assertRaises(ValueError):
+                nginx(bad, cfg)
+        for invalid in (dict(cfg, public_proxy=False), dict(cfg, origin=None),
+                        dict(cfg, origin=dict(origin, members=["127.0.0.1:8000"]))):
+            with self.assertRaises(ValueError):
+                nginx(raw, invalid)
+
     def test_public_nginx_requires_explicit_unambiguous_target(self):
         from adapters import nginx
         raw = """server { listen 443 ssl; server_name one.example.org;

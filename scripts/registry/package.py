@@ -14,11 +14,14 @@ ROOT = Path(__file__).resolve().parents[2]
 # are never enumerated. Source paths are relative to the tracked apps tree.
 FILES = {
     "build-use": ("worker.py", "builds.py"),
+    "edge-use": ("worker.py", "gateway.py", "adapters.py"),
     "github-use": ("worker.py", "broker.py", "github_read.py", "register.py", "web_app.py",
                    "web_manifest.py", "requirements.txt"),
     "media-use": ("worker.py", "processors.py", "signals.py", "speakers.py", "store.py", "requirements.txt"),
     "model-use": ("worker.py", "requirements.txt", "media-use/signals.py", "media-use/store.py"),
 }
+# Installers and privileged host profiles are never part of the OIC worker.
+PLATFORMS = {"edge-use": ("linux",)}
 
 
 def git(*args):
@@ -45,8 +48,10 @@ def build(out, commit, run):
     entries = []
     for name, paths in FILES.items():
         doc = json.loads(read(commit, name, "app.yaml"))
+        platforms = PLATFORMS.get(name, ("linux", "windows"))
+        interpreter = "python3" if platforms == ("linux",) else "python"
         if (doc["app"]["code"] != name or "service" in doc
-                or doc["runtime"]["command"] != ["python", "-B", "worker.py"]):
+                or doc["runtime"]["command"] != [interpreter, "-B", "worker.py"]):
             raise ValueError(f"Unexpected descriptor for {name}")
         files = {}
         for path in paths:
@@ -57,7 +62,7 @@ def build(out, commit, run):
             if filename in files:
                 raise ValueError(f"Duplicate package path {filename}")
             files[filename] = data, 0o644
-        for platform in ("linux", "windows"):
+        for platform in platforms:
             doc["app"].update(version=version, platform=platform, arch="amd64")
             doc["runtime"]["command"][0] = "python3" if platform == "linux" else "python"
             files["app.yaml"] = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode(), 0o644

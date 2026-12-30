@@ -4,6 +4,8 @@
 
 [配置与八个动作](../../docs/spec/reference/edge-use.md) · [接管验收](../../docs/spec/goals/edge-use.md)
 
+Registry 工作流生成 Linux amd64 的 OIApp 包，只包含 `app.yaml`、`worker.py`、`gateway.py` 和 `adapters.py`。受限读取服务由主机独立配置和升级。更新应用不会覆盖主机适配器或重载网关。
+
 ## 先在空目录演练
 
 把下列内容保存为本机私有的 `config.json`。替换 `state_dir` 为当前账户独占、可写且持久的绝对目录，一实例一目录。不要放到软件包或源码目录中。仅账本模式读取 `seed` 作为初始样本，不启动代理、不产生网络配置。
@@ -47,6 +49,27 @@ echo '{"revision":0}' | edge rollback
 * `{"driver":"nginx","file":"/srv/gateway/nginx.conf","hosts":["app.example.org"]}` 识别生成器标注的 Nginx 虚拟主机，仅纳管列入 hosts 的路由。上游池与监听器受保护，应用副本依旧由原生发布流程更新。适配器不向通用调用端开放任意 Nginx 配置写入。
 
 以上适配器对已识别资源进行投影。未识别的规则保留在原配置内，投影不能代替主机完整清单。traffic 在未配置统计源时返回不可用，diagnose 的可读性不能证明公网请求能到达后端。策略引擎、证书签发、线路安装和任意网关配置语法不属于此次原地接管的已验证范围。
+
+### 公网 Nginx 的多条回源线路
+
+已有公网 Nginx 可显式设置 `public_proxy: true`，在 `hosts` 里逐一列出要接管的完整域名。若这些域名通过不同线路访问同一个服务，可以在首次接管前为 `adapter` 配置固定的回源名称。
+
+```json
+{
+  "driver": "nginx",
+  "public_proxy": true,
+  "file": "/etc/nginx/sites-available/apps",
+  "hosts": ["app.example.org", "api.example.org"],
+  "origin": {
+    "name": "apps-origin",
+    "members": ["127.0.0.1:21001", "10.1.0.2:18080"]
+  }
+}
+```
+
+示例中 `route.spec.upstream` 始终指向 `apps-origin`。允许的地址填写在本机 `origin.members`，受保护的 `upstream.spec.members` 只展示当前配置中实际使用的成员。切换线路后，仅授权路由的身份仍能看到原归属，具有上游查看权限的身份可看到成员变化。配置指纹仍会改变，原先的预览必须重做。
+
+同一投影中各域名、各路径的上游成员须一致。任一成员超出允许范围，或仅部分路径切换时，适配器拒绝投影。不同服务应使用各自的投影。省略 `origin` 时沿用 Nginx 中的地址或上游池名称。读取服务不切换线路、不重载 Nginx。
 
 ## Linux 一键安装受限读取服务
 
