@@ -33,7 +33,8 @@ def require(ok, code="INVALID_INPUT"):
 
 def validate_recipe(recipe):
     require(isinstance(recipe, dict) and set(recipe) <= {
-        "repository", "checkout", "refs", "command", "outputs", "env", "timeout_seconds", "fetch"})
+        "repository", "checkout", "refs", "command", "outputs", "env", "timeout_seconds", "fetch", "versioned"})
+    require(type(recipe.get("versioned", False)) is bool)
     require(isinstance(recipe["repository"], str) and 0 < len(recipe["repository"]) <= 256)
     require(Path(recipe["checkout"]).is_absolute() and Path(recipe["checkout"]).is_dir())
     for key in ("refs", "command", "outputs"):
@@ -59,6 +60,8 @@ def validate_recipe(recipe):
                 and IDENTIFIER.fullmatch(path.name) and path.name.casefold() not in names)
         names.add(path.name.casefold())
     env = recipe.get("env", {})
+    if recipe.get("versioned"):
+        require(isinstance(env, dict) and not any(str(k).upper() == "LOOM_BUILD_VERSION" for k in env))
     require(isinstance(env, dict) and all(isinstance(k, str) and isinstance(v, str) and k
             and "=" not in k and "\0" not in k + v for k, v in env.items()))
     timeout = recipe.get("timeout_seconds", 3600)
@@ -278,15 +281,21 @@ class Builder:
             return job
 
     def build(self, folder, job, args):
-        require(set(args) == {"job_id", "repository", "recipe", "commit"}
+        require(set(args) - {"version"} == {"job_id", "repository", "recipe", "commit"}
                 and all(isinstance(v, str) for v in args.values())
                 and re.fullmatch("[0-9a-f]{40}", args["commit"]))
+        if "version" in args:
+            require(re.fullmatch(r"(?:0|[1-9][0-9]{0,14})(?:\.(?:0|[1-9][0-9]{0,14})){2}", args["version"]))
         if job:
-            require(all(job[k] == v for k, v in args.items()), "JOB_CONFLICT")
+            require(job.get("version") == args.get("version")
+                    and all(job.get(k) == v for k, v in args.items()), "JOB_CONFLICT")
             return job
         recipe = self.recipes.get(args["recipe"])
         require(self.enabled, "NODE_DISABLED")
         require(recipe and recipe["repository"] == args["repository"], "RECIPE_DENIED")
+        require(recipe.get("versioned", False) == ("version" in args), "VERSION_MISMATCH")
+        if "version" in args:
+            recipe = dict(recipe, env=dict(recipe.get("env", {}), LOOM_BUILD_VERSION=args["version"]))
         require(len(self.active) < self.capacity, "NODE_BUSY")
         folder.mkdir(exist_ok=True)
         job = dict(args, state="queued", artifacts=[])
