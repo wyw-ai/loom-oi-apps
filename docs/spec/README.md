@@ -1,6 +1,6 @@
 # Loom OI Apps 规范
 
-[Windows 构建机工具包](goals/build-use.md) · [接口与验收](reference/build-use.md)
+[Windows 构建机工具包](goals/build-use.md) · [接口与验收](reference/build-use.md) · [Registry 版本化配方](reference/build-use.md#versioned)
 
 [应用部署与共享依赖](reference/application-deployment.md)
 

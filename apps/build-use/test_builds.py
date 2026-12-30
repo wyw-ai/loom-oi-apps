@@ -137,6 +137,29 @@ class BuildTest(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(Rejected):
                 self.call("read_artifact", **dict({"name": "file.bin"}, **args))
 
+    def test_opt_in_version_is_pinned_and_isolated_from_other_jobs(self):
+        args = dict(self.args, version="2026.1230.5")
+        with self.assertRaisesRegex(Rejected, "VERSION_MISMATCH"):
+            self.call("build", args)
+        self.recipe.update(versioned=True, command=[sys.executable, "-c",
+            "import os,pathlib;p=pathlib.Path('dist');p.mkdir();"
+            "(p/'file.bin').write_bytes(os.environ['LOOM_BUILD_VERSION'].encode())"])
+        self.restart()
+        for value in ("0.3.04", "1.2.3/other", None):
+            with self.assertRaises(Rejected):
+                self.call("build", dict(args, version=value))
+        with self.assertRaisesRegex(Rejected, "VERSION_MISMATCH"):
+            self.call("build", self.args)
+        self.call("build", args)
+        job = self.wait()
+        self.assertEqual(job["version"], args["version"])
+        self.assertEqual(job["state"], "succeeded")
+        self.assertEqual(job["artifacts"][0]["sha256"], hashlib.sha256(args["version"].encode()).hexdigest())
+        self.assertNotIn("env", self.recipe)
+        for other in (self.args, dict(args, version="1.2.3")):
+            with self.assertRaisesRegex(Rejected, "JOB_CONFLICT"):
+                self.call("build", other)
+
     def test_busy_retries_and_cancellation(self):
         self.submit("slow")
         self.wait(started=True)

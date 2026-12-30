@@ -4,6 +4,10 @@
 
 用已安装 Git、Python 3.10+ 和项目工具链的主机执行本地批准的配方。工作进程只依赖 Python 标准库。Registry 的 Linux 和 Windows amd64 包只包含 `app.yaml`、`worker.py`、`builds.py`。
 
+## 复用节点构建 Registry 制品
+
+在已有节点增加一条[版本化配方](../../docs/spec/reference/build-use.md#versioned)，固定本地仓库、授权引用、发布者和目标平台。例如以 `wyw-ai/loom-oi` 为仓库，使用 DevOps 中受信任的打包工具，配置 `versioned: true`、`command: [python, -Bu, /opt/loom-devops-use/catalog/build_oi_executor.py, package, filesystem, local, linux, windows]` 和 `outputs: [registry-release.tar]`。节点需 Python 3.11+、PyYAML 和目标配方的工具链。站点将该配方映射到获准实例，使用 `build` 提交完整 SHA 和版本，再通过 `read_artifact` 取回并验证。发布者 `local` 仅作示例，须与站点一致。
+
 ## 配置一个节点
 
 在可信构建账户下准备本地 Git 仓库，限制可以更新受信任分支或标签的人员。操作者维护工具链、远端绑定和同步范围。每次构建只接受指定引用当前指向的完整提交。调用方无法传入命令、网址或 Git 参数。

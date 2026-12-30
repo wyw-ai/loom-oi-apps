@@ -16,7 +16,8 @@
           "job_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
           "repository": {"type": "string"},
           "recipe": {"type": "string"},
-          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+          "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "version": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,14})(\\.(0|[1-9][0-9]{0,14})){2}$", "description": "仅 versioned 配方必填，固定产物版本。其他配方请省略。"}
         },
         "required": ["job_id", "repository", "recipe", "commit"],
         "additionalProperties": false
