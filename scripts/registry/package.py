@@ -1,17 +1,19 @@
 """Build the collection's Python apps with the public OI Registry archive writer."""
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import argparse
 import json
 import re
 import subprocess
 
+import yaml
+
 from ci.registry_pack import write_release
 
 
 ROOT = Path(__file__).resolve().parents[2]
-# A release contains only runtime files. Tests, local configuration and data
-# are never enumerated. Source paths are relative to the tracked apps tree.
+# Runtime files and explicitly indexed docs only. Never enumerate local data.
+# Source paths are relative to the tracked apps tree.
 FILES = {
     "build-use": ("worker.py", "builds.py"),
     "edge-use": ("worker.py", "gateway.py", "adapters.py"),
@@ -28,11 +30,53 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
-def read(commit, app, member):
+def read(commit, app, member, limit=None):
     path = "apps/" + (member if "/" in member else f"{app}/{member}")
-    if not git("ls-tree", commit, "--", path).startswith((b"100644 blob ", b"100755 blob ")):
+    entry = git("--literal-pathspecs", "ls-tree", "-l", "-z", commit, "--", path)
+    meta, _, name = entry.partition(b"\t")
+    if name != path.encode() + b"\0" or not meta.startswith((b"100644 blob ", b"100755 blob ")):
         raise ValueError(f"Missing regular file {path}")
+    if limit is not None and int(meta.split()[-1]) > limit:
+        raise ValueError(f"Oversized documentation file {path}")
     return git("show", f"{commit}:{path}")
+
+
+def relative_path(value, extensions):
+    if (not isinstance(value, str) or not value or any(c in value for c in "\\:\0?#")
+            or any(not p or p != p.strip() or p.endswith(".") for p in value.split("/"))
+            or PurePosixPath(value).suffix not in extensions):
+        raise ValueError("Expected a relative documentation path")
+    return PurePosixPath(value)
+
+
+def documentation(commit, app, manifest):
+    """Keep indexed paths relative to this app, including in shared-file recipes."""
+    docs = manifest.get("docs", {})
+    if not isinstance(docs, dict):
+        raise ValueError("Expected a docs declaration")
+    if "index" not in docs:
+        return {}
+    index = relative_path(docs["index"], (".yaml", ".yml"))
+    if index.parts[0] != "docs":
+        raise ValueError("Expected documentation under docs/")
+    raw = read(commit, app, f"{app}/{index}", 64 << 10)
+    if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(raw)):
+        raise ValueError("Documentation index cannot contain YAML aliases")
+    files = {str(index): (raw, 0o644)}
+    contents = yaml.safe_load(raw.decode("utf-8"))
+    entries = contents.get("documents") if isinstance(contents, dict) else None
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 64:
+        raise ValueError("Expected 1 to 64 documents")
+    remaining = 256 << 10
+    for entry in entries:
+        member = entry.get("file") if isinstance(entry, dict) else None
+        path = index.parent / relative_path(member, (".md", ".txt"))
+        data = read(commit, app, f"{app}/{path}", min(remaining, 64 << 10))
+        if not data.decode("utf-8").strip() or b"\0" in data:
+            raise ValueError(f"Expected UTF-8 text in {path}")
+        remaining -= len(data)
+        files[str(path)] = data, 0o644
+    return files
 
 
 def build(out, commit, run):
@@ -53,7 +97,7 @@ def build(out, commit, run):
         if (doc["app"]["code"] != name or "service" in doc
                 or doc["runtime"]["command"] != [interpreter, "-B", "worker.py"]):
             raise ValueError(f"Unexpected descriptor for {name}")
-        files = {}
+        files = documentation(commit, name, doc)
         for path in paths:
             data = read(commit, name, path)
             if path.endswith(".py"):

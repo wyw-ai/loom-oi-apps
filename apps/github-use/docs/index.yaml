@@ -1,0 +1,15 @@
+title: GitHub 仓库查询
+description: 核对仓库与分支，获取可复查的提交号。
+keywords: [GitHub, 仓库, 版本]
+documents:
+  - id: getting-started
+    title: GitHub 仓库查询入门
+    file: getting-started.md
+    summary: 了解可查询的仓库信息，区分分支、标签、提交和发布。
+    keywords: [入门, 仓库, 版本]
+  - id: resolve-commit
+    title: 查询默认分支的提交号
+    file: resolve-commit.md
+    summary: 用 inspect 核对仓库，再用 resolve 定位一次提交。
+    keywords: [默认分支, 标签, 提交, commit, HEAD]
+    actions: [inspect, resolve]
