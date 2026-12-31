@@ -3,6 +3,7 @@
   "app": {
     "code": "github-use"
   },
+  "docs": {"index": "docs/index.yaml"},
   "metadata": {
     "capabilities": ["github.repository.read", "github", "仓库查询", "版本查询"]
   },

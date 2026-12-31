@@ -7,3 +7,7 @@
 构建节点交付可校验的文件和执行记录。站点将构建与应用关联，记录制品、固定 Release，并按需部署或分发。节点无需 Registry 发布授权，也不决定下载公开范围。见[制品交接](../../../spec/reference/build-use.md#handoff)。
 
 [应用部署约定](../../../spec/reference/application-deployment.md)
+
+## 应用文档发现
+
+应用作者能把少量说明和范例随对应版本交付给任何 OI 消费者。未提供说明时仍能查到已开放操作的真实契约。 [Spec](../../../spec/reference/documentation.md)

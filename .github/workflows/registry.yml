@@ -44,7 +44,9 @@ jobs:
       - name: Build Linux and Windows releases from this commit
         env:
           PYTHONPATH: ${{ github.workspace }}/oi-tools
-        run: python -B scripts/registry/package.py --out releases --commit "$GITHUB_SHA" --run "$GITHUB_RUN_NUMBER"
+        run: |
+          python -B -m unittest discover -s scripts/registry
+          python -B scripts/registry/package.py --out releases --commit "$GITHUB_SHA" --run "$GITHUB_RUN_NUMBER"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: registry-packages-${{ github.run_id }}
